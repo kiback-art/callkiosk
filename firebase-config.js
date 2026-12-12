@@ -22,7 +22,7 @@ export const FIREBASE_CONFIG = {
  * Firebase 콘솔 > 프로젝트 설정 > 클라우드 메시징 > 웹 푸시 인증서에서
  * 생성한 VAPID 공개 키를 입력하세요.
  */
-export const FCM_VAPID_KEY = "YOUR_VAPID_KEY";
+export const FCM_VAPID_KEY = "BC8gcePQhlQKx7A6UBm-IZI4AI_HQiVI5Ym4RHKwdaS_LXhDlYMTXDey_cn7_65KgEjNzPS3hqd0Mlue0wh6tK0";
 
 /**
  * Firestore 컬렉션 이름 설정 (필요 시 변경 가능)
