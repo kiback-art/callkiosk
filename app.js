@@ -347,7 +347,7 @@ function generateNextTicketNumber() {
   return `A-${String(todayCount + 1).padStart(3, "0")}`;
 }
 
-async function createTicket({ buttonId, quantity, phone }) {
+async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
   const btn = state.settings.buttons.find((b) => b.id === buttonId);
   if (!btn) return null;
 
@@ -361,6 +361,7 @@ async function createTicket({ buttonId, quantity, phone }) {
     groupId: btn.groupId,
     quantity: String(quantity || "").trim() || "1개",
     phone: (phone || "").trim(),
+    isUrgent: Boolean(isUrgent),
     status: "대기중",
     responderName: "",
     createdAt: Date.now(),
@@ -724,8 +725,12 @@ function renderMainView() {
     })
     .join("");
 
-  const waiting = state.tickets.filter((t) => t.status === "대기중").sort((a, b) => a.createdAt - b.createdAt);
-  const active = state.tickets.filter((t) => t.status === "접수중").sort((a, b) => a.acceptedAt - b.acceptedAt);
+  const sortUrgentFirst = (a, b, timeKey) => {
+    if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
+    return (a[timeKey] || a.createdAt) - (b[timeKey] || b.createdAt);
+  };
+  const waiting = state.tickets.filter((t) => t.status === "대기중").sort((a, b) => sortUrgentFirst(a, b, "createdAt"));
+  const active = state.tickets.filter((t) => t.status === "접수중").sort((a, b) => sortUrgentFirst(a, b, "acceptedAt"));
 
   document.getElementById("waitingCountNum").textContent = `${waiting.length}명`;
   document.getElementById("activeCountNum").textContent = `${active.length}명`;
@@ -735,8 +740,8 @@ function renderMainView() {
     ? waiting
         .map(
           (t) => `
-          <li class="ticket-mini-item">
-            <span class="ticket-no">${escapeHtml(t.ticketNumber)}</span>
+          <li class="ticket-mini-item ${t.isUrgent ? "urgent" : ""}">
+            <span>${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
             <span>${escapeHtml(t.buttonName)}</span>
           </li>`
         )
@@ -748,8 +753,8 @@ function renderMainView() {
     ? active
         .map(
           (t) => `
-          <li class="ticket-mini-item">
-            <span class="ticket-no">${escapeHtml(t.ticketNumber)}</span>
+          <li class="ticket-mini-item ${t.isUrgent ? "urgent" : ""}">
+            <span>${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
             <span>${escapeHtml(t.buttonName)}</span>
             <strong>${escapeHtml(t.responderName || "담당자")}</strong>
           </li>`
@@ -793,8 +798,12 @@ function renderGroupView() {
   const groupTickets = state.selectedGroupId === "all"
     ? state.tickets
     : state.tickets.filter((t) => t.groupId === state.selectedGroupId);
-  const waiting = groupTickets.filter((t) => t.status === "대기중").sort((a, b) => a.createdAt - b.createdAt);
-  const active = groupTickets.filter((t) => t.status === "접수중").sort((a, b) => a.acceptedAt - b.acceptedAt);
+  const sortUrgentFirst = (a, b, timeKey) => {
+    if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
+    return (a[timeKey] || a.createdAt) - (b[timeKey] || b.createdAt);
+  };
+  const waiting = groupTickets.filter((t) => t.status === "대기중").sort((a, b) => sortUrgentFirst(a, b, "createdAt"));
+  const active = groupTickets.filter((t) => t.status === "접수중").sort((a, b) => sortUrgentFirst(a, b, "acceptedAt"));
   const history = groupTickets
     .filter((t) => t.status === "완료" || t.status === "취소")
     .sort((a, b) => (b.completedAt || b.createdAt) - (a.completedAt || a.createdAt))
@@ -809,9 +818,9 @@ function renderGroupView() {
         .map((t) => {
           const isDelayed = now - t.createdAt >= TIMING.DELAY_ALERT_MS;
           return `
-            <div class="ticket-card ${isDelayed ? "delayed" : ""}">
+            <div class="ticket-card ${t.isUrgent ? "urgent" : ""} ${isDelayed ? "delayed" : ""}">
               <div class="ticket-card-top">
-                <span class="ticket-no">${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
+                <span class="ticket-no">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
                 <div>
                   ${isDelayed ? `<span class="badge-delay">5분 지연</span>` : ""}
                   <span class="badge-timer" data-timer-ts="${t.createdAt}">${formatElapsed(now - t.createdAt)}</span>
@@ -835,9 +844,9 @@ function renderGroupView() {
         .map((t) => {
           const baseTs = t.acceptedAt || t.createdAt;
           return `
-            <div class="ticket-card">
+            <div class="ticket-card ${t.isUrgent ? "urgent" : ""}">
               <div class="ticket-card-top">
-                <span class="ticket-no">${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
+                <span class="ticket-no">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
                 <span class="badge-timer" data-timer-ts="${baseTs}">${formatElapsed(now - baseTs)}</span>
               </div>
               <div class="ticket-meta">
@@ -876,8 +885,19 @@ function renderGroupView() {
     : `<div class="empty-state">완료/취소 내역이 없습니다.</div>`;
 }
 
+function toLocalDateStr(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function renderAdminView() {
   const cfg = state.settings;
+  const startEl = document.getElementById("csvStartDate");
+  const endEl = document.getElementById("csvEndDate");
+  if (startEl && !startEl.value) startEl.value = toLocalDateStr();
+  if (endEl && !endEl.value) endEl.value = toLocalDateStr();
   document.getElementById("cfgDashboardTitle").value = cfg.dashboardTitle;
   document.getElementById("cfgPromptTitle").value = cfg.promptTitle;
   document.getElementById("cfgPromptSubtitle").value = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
@@ -1181,6 +1201,7 @@ function bindEvents() {
       .join("");
     document.getElementById("reqQuantity").value = opts[0];
     document.getElementById("reqPhone").value = "";
+    document.getElementById("reqIsUrgent").checked = false;
     document.getElementById("requestModal").classList.remove("hidden");
   });
 
@@ -1220,7 +1241,8 @@ function bindEvents() {
     const buttonId = document.getElementById("reqButtonId").value;
     const quantity = document.getElementById("reqQuantity").value;
     const phone = document.getElementById("reqPhone").value;
-    const ticket = await createTicket({ buttonId, quantity, phone });
+    const isUrgent = document.getElementById("reqIsUrgent").checked;
+    const ticket = await createTicket({ buttonId, quantity, phone, isUrgent });
     closeModal("requestModal");
     if (ticket) {
       document.getElementById("issuedNumberDisplay").textContent = ticket.ticketNumber;
@@ -1311,6 +1333,65 @@ function bindEvents() {
   document.getElementById("cfgButtonCount").addEventListener("change", (e) => {
     state.settings.buttonCount = Math.max(1, Math.min(12, Number(e.target.value) || 4));
     renderAdminView();
+  });
+
+  // 기간별 CSV 다운로드
+  document.getElementById("exportCsvBtn").addEventListener("click", () => {
+    const startStr = document.getElementById("csvStartDate").value;
+    const endStr = document.getElementById("csvEndDate").value;
+    if (!startStr || !endStr) {
+      showToast("시작일과 종료일을 모두 선택해 주세요.", "warn");
+      return;
+    }
+    const startMs = new Date(`${startStr}T00:00:00`).getTime();
+    const endMs = new Date(`${endStr}T23:59:59.999`).getTime();
+    if (startMs > endMs) {
+      showToast("시작일이 종료일보다 늦을 수 없습니다.", "warn");
+      return;
+    }
+
+    const filtered = state.tickets
+      .filter((t) => t.createdAt >= startMs && t.createdAt <= endMs)
+      .sort((a, b) => a.createdAt - b.createdAt);
+
+    if (!filtered.length) {
+      showToast("선택한 기간에 해당하는 데이터가 없습니다.", "warn");
+      return;
+    }
+
+    const fmtDt = (ts) => (ts ? new Date(ts).toLocaleString("ko-KR") : "");
+    const csvEsc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+    const headers = ["접수번호", "긴급여부", "버튼명", "그룹명", "수량", "연락처", "상태", "응대자", "요청일시", "응대일시", "완료일시", "대기시간(분)"];
+    const rows = filtered.map((t) => {
+      const grp = state.groups.find((g) => g.id === t.groupId);
+      const waitMin = t.acceptedAt && t.createdAt ? ((t.acceptedAt - t.createdAt) / 60000).toFixed(1) : "";
+      return [
+        t.ticketNumber,
+        t.isUrgent ? "긴급" : "일반",
+        t.buttonName,
+        grp?.name || "",
+        t.quantity,
+        t.phone || "",
+        t.status,
+        t.responderName || "",
+        fmtDt(t.createdAt),
+        fmtDt(t.acceptedAt),
+        fmtDt(t.completedAt),
+        waitMin
+      ].map(csvEsc).join(",");
+    });
+
+    const csvContent = "\uFEFF" + [headers.map(csvEsc).join(","), ...rows].join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `kiosk_tickets_${startStr.replaceAll("-", "")}_${endStr.replaceAll("-", "")}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`${filtered.length}건의 데이터를 CSV로 다운로드했습니다.`, "success");
   });
 
   // 전체설정 저장
@@ -1421,6 +1502,62 @@ function bindEvents() {
   });
 }
 
+
+/* ============================================================================
+ * 24시간 키오스크 무중단 유지 (Wake Lock + 네트워크 자동 복구 + 메모리 정리)
+ * ============================================================================ */
+let wakeLockSentinel = null;
+
+async function requestKioskWakeLock() {
+  if (!("wakeLock" in navigator)) return;
+  try {
+    if (document.visibilityState === "visible" && !wakeLockSentinel) {
+      wakeLockSentinel = await navigator.wakeLock.request("screen");
+      wakeLockSentinel.addEventListener("release", () => {
+        wakeLockSentinel = null;
+      });
+    }
+  } catch {
+    /* Wake Lock not permitted or unsupported in iframe */
+  }
+}
+
+function startKioskKeepAlive() {
+  requestKioskWakeLock();
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      requestKioskWakeLock();
+      if (state.isFirebase && fb && fb.enableNetwork) {
+        fb.enableNetwork(fb.db).catch(() => {});
+      }
+    }
+  });
+
+  window.addEventListener("online", () => {
+    if (state.isFirebase && fb && fb.enableNetwork) {
+      fb.enableNetwork(fb.db).catch(() => {});
+    }
+    showToast("네트워크가 복구되어 실시간 동기화를 재개합니다.", "success");
+  });
+
+  // 30분마다 오래된 Set 캐시 정리 및 연결 유지 점검
+  setInterval(() => {
+    const activeIds = new Set(
+      state.tickets.filter((t) => t.status === "대기중" || t.status === "접수중").map((t) => t.id)
+    );
+    for (const id of knownWaitingIds) {
+      if (!activeIds.has(id)) knownWaitingIds.delete(id);
+    }
+    for (const id of delayedAlertedIds) {
+      if (!activeIds.has(id)) delayedAlertedIds.delete(id);
+    }
+    if (state.isFirebase && fb && fb.enableNetwork && navigator.onLine) {
+      fb.enableNetwork(fb.db).catch(() => {});
+    }
+  }, 30 * 60 * 1000);
+}
+
 /* ============================================================================
  * 초기화
  * ============================================================================ */
@@ -1440,6 +1577,7 @@ async function bootstrap() {
   await registerServiceWorkers();
   await initDataLayer();
   startTimestampWatcher();
+  startKioskKeepAlive();
 
   const initialView = state.personal.startView || "main";
   if (initialView !== "admin") {

@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
-  <title>자재불출알림</title>
+  <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./style.css" />
 </head>
@@ -263,6 +263,20 @@
 
             <h3 class="mt-16">개별 버튼 구성</h3>
             <div id="adminButtonList" class="admin-button-list"></div>
+
+            <hr class="divider" />
+            <h3>기간별 요청 데이터 CSV 다운로드</h3>
+            <div class="csv-export-bar">
+              <label class="form-field">
+                <span>시작일</span>
+                <input type="date" id="csvStartDate" />
+              </label>
+              <label class="form-field">
+                <span>종료일</span>
+                <input type="date" id="csvEndDate" />
+              </label>
+              <button type="button" id="exportCsvBtn" class="btn-success">CSV 다운로드</button>
+            </div>
           </div>
 
           <!-- 그룹 관리 & 담당자 배정 -->
@@ -306,6 +320,10 @@
           <input type="hidden" id="reqQuantity" value="" />
           <div id="reqQuantityButtons" class="qty-btn-grid"></div>
         </div>
+        <label class="urgent-toggle-box">
+          <input type="checkbox" id="reqIsUrgent" />
+          <span class="urgent-toggle-label">🚨 긴급 불출 요청 (대시보드 상단 고정)</span>
+        </label>
         <div class="form-field">
           <span>방문자 핸드폰 번호 (선택)</span>
           <input type="tel" id="reqPhone" inputmode="none" readonly placeholder="아래 숫자 버튼으로 입력하세요" />

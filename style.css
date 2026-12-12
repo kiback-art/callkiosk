@@ -907,3 +907,60 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   font-size: 0.88rem;
   color: #334155;
 }
+
+/* 긴급 배지 및 요청 팝업 긴급 토글 */
+.badge-urgent {
+  display: inline-block;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.ticket-mini-item.urgent {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.ticket-card.urgent {
+  border-color: var(--danger);
+  background: #fef2f2;
+}
+
+.urgent-toggle-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.urgent-toggle-box input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--danger);
+}
+
+/* 전체설정 CSV 다운로드 바 */
+.csv-export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+  margin-top: 8px;
+}
+
+.csv-export-bar .form-field {
+  flex: 1;
+  min-width: 135px;
+}
