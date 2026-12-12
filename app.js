@@ -327,7 +327,7 @@ function handleTicketNotifications(nextTickets) {
       if (initialSnapshotDone && isCurrentWorkerAssignedToGroup(t.groupId)) {
         const grp = state.groups.find((g) => g.id === t.groupId);
         dispatchLocalOrPushNotification(
-          `[${grp?.name || "자재불출"}] 신규 대기 요청`,
+          t.isUrgent ? `[긴급출고] ${grp?.name || "자재불출"} 대기 요청` : `[${grp?.name || "자재불출"}] 신규 대기 요청`,
           `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`,
           `new-${t.id}`
         );
@@ -378,7 +378,7 @@ async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
     if (isCurrentWorkerAssignedToGroup(ticket.groupId)) {
       const grp = state.groups.find((g) => g.id === ticket.groupId);
       dispatchLocalOrPushNotification(
-        `[${grp?.name || "자재불출"}] 신규 대기 요청`,
+        ticket.isUrgent ? `[긴급출고] ${grp?.name || "자재불출"} 대기 요청` : `[${grp?.name || "자재불출"}] 신규 대기 요청`,
         `${ticket.ticketNumber} · ${ticket.buttonName} (수량: ${ticket.quantity})`,
         `new-${ticket.id}`
       );
@@ -488,7 +488,7 @@ function startTimestampWatcher() {
           if (isCurrentWorkerAssignedToGroup(t.groupId)) {
             const grp = state.groups.find((g) => g.id === t.groupId);
             dispatchLocalOrPushNotification(
-              `[지연 알림 5분+] ${grp?.name || ""}`,
+              t.isUrgent ? `[긴급출고 · 지연 5분+] ${grp?.name || ""}` : `[지연 알림 5분+] ${grp?.name || ""}`,
               `${t.ticketNumber} (${t.buttonName}) 대기 시간이 5분을 초과했습니다!`,
               `delay-${t.id}`
             );
@@ -1240,7 +1240,12 @@ function bindEvents() {
     e.preventDefault();
     const buttonId = document.getElementById("reqButtonId").value;
     const quantity = document.getElementById("reqQuantity").value;
-    const phone = document.getElementById("reqPhone").value;
+    const phone = document.getElementById("reqPhone").value.trim();
+    const digits = phone.replace(/[^0-9]/g, "");
+    if (digits.length < 9) {
+      showToast("방문자 핸드폰 번호를 입력해 주세요.", "warn");
+      return;
+    }
     const isUrgent = document.getElementById("reqIsUrgent").checked;
     const ticket = await createTicket({ buttonId, quantity, phone, isUrgent });
     closeModal("requestModal");
