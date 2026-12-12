@@ -241,8 +241,10 @@ function subscribeFirebaseRealtime() {
     renderAll();
   });
 
+  const threeDaysAgo = Date.now() - 3 * 24 * 60 * 60 * 1000;
   const q = fb.query(
     fb.collection(fb.db, COLLECTIONS.TICKETS),
+    fb.where("createdAt", ">=", threeDaysAgo),
     fb.orderBy("createdAt", "desc")
   );
   fb.onSnapshot(q, (snap) => {
@@ -1340,8 +1342,8 @@ function bindEvents() {
     renderAdminView();
   });
 
-  // 기간별 CSV 다운로드
-  document.getElementById("exportCsvBtn").addEventListener("click", () => {
+  // 기간별 CSV 다운로드 (실시간 조회는 최근 3일만, CSV는 선택한 전체 기간 조회)
+  document.getElementById("exportCsvBtn").addEventListener("click", async () => {
     const startStr = document.getElementById("csvStartDate").value;
     const endStr = document.getElementById("csvEndDate").value;
     if (!startStr || !endStr) {
@@ -1355,7 +1357,23 @@ function bindEvents() {
       return;
     }
 
-    const filtered = state.tickets
+    let sourceTickets = state.tickets;
+    if (state.isFirebase && fb) {
+      try {
+        const csvQ = fb.query(
+          fb.collection(fb.db, COLLECTIONS.TICKETS),
+          fb.where("createdAt", ">=", startMs),
+          fb.where("createdAt", "<=", endMs),
+          fb.orderBy("createdAt", "asc")
+        );
+        const snap = await fb.getDocs(csvQ);
+        sourceTickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch (err) {
+        console.warn("기간별 Firestore 조회 실패, 메모리 캐시 사용:", err);
+      }
+    }
+
+    const filtered = sourceTickets
       .filter((t) => t.createdAt >= startMs && t.createdAt <= endMs)
       .sort((a, b) => a.createdAt - b.createdAt);
 
