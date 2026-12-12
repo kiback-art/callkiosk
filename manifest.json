@@ -1,0 +1,26 @@
+{
+  "name": "자재수령대기 번호표 키오스크",
+  "short_name": "자재대기표",
+  "description": "자재운영팀 자재 불출 대기 번호표 및 실시간 담당자 응대 PWA 키오스크",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#1e3a8a",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%231e3a8a'/%3E%3Cpath d='M48 64h96v18H48zm0 32h64v18H48zm0 32h80v18H48z' fill='%23ffffff'/%3E%3Ccircle cx='140' cy='105' r='18' fill='%23f59e0b'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%231e3a8a'/%3E%3Cpath d='M128 170h256v48H128zm0 86h170v48H128zm0 86h214v48H128z' fill='%23ffffff'/%3E%3Ccircle cx='374' cy='280' r='48' fill='%23f59e0b'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,1444 @@
+import {
+  FIREBASE_CONFIG,
+  FCM_VAPID_KEY,
+  COLLECTIONS,
+  TIMING,
+  ADMIN_PASSWORD
+} from "./firebase-config.js";
+
+/* ============================================================================
+ * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
+ * ============================================================================ */
+const DEFAULT_GROUPS = [
+  { id: "grp_mech", name: "기계자재팀", staffIds: ["stf_1"] },
+  { id: "grp_elec", name: "전기자재팀", staffIds: ["stf_2"] },
+  { id: "grp_gen", name: "일반소모품팀", staffIds: ["stf_3"] }
+];
+
+const DEFAULT_STAFF = [
+  { id: "stf_1", name: "김민수", role: "기계불출 담당", phone: "010-2345-6789" },
+  { id: "stf_2", name: "이서연", role: "전기불출 담당", phone: "010-3456-7890" },
+  { id: "stf_3", name: "박지훈", role: "소모품 담당", phone: "010-4567-8901" }
+];
+
+const DEFAULT_SETTINGS = {
+  dashboardTitle: "실시간 현황판",
+  promptTitle: "수령하실 자재 구분을 선택하세요",
+  promptSubtitle: "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
+  quantityOptions: ["1개", "2개", "3개", "5개", "10개 이상"],
+  waitingLabel: "대기중",
+  activeLabel: "접수중",
+  buttonCount: 4,
+  gridCols: 2,
+  buttonSize: "lg",
+  buttonShape: "rounded",
+  defaultBg: "#1e3a8a",
+  defaultText: "#ffffff",
+  buttons: [
+    { id: "btn_1", label: "기계 · 배관 자재", groupId: "grp_mech", bg: "#1e3a8a", color: "#ffffff" },
+    { id: "btn_2", label: "전기 · 계장 자재", groupId: "grp_elec", bg: "#0f766e", color: "#ffffff" },
+    { id: "btn_3", label: "안전 · 일반 소모품", groupId: "grp_gen", bg: "#b45309", color: "#ffffff" },
+    { id: "btn_4", label: "긴급 현장 불출", groupId: "grp_mech", bg: "#be123c", color: "#ffffff" }
+  ]
+};
+
+const STORAGE_KEYS = {
+  PERSONAL: "kiosk_personal_v1",
+  NOTIFY: "kiosk_notify_on_v1",
+  DEMO_STATE: "kiosk_demo_state_v1",
+  IOS_BANNER_DISMISSED: "kiosk_ios_banner_dismissed_v1"
+};
+
+/* ============================================================================
+ * 앱 상태
+ * ============================================================================ */
+const state = {
+  isFirebase: Boolean(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY"),
+  currentView: "main",
+  selectedGroupId: "all",
+  adminUnlocked: false,
+  isKioskFullscreen: false,
+  pendingPasswordAction: null,
+  notifyEnabled: false,
+  fcmToken: null,
+  personal: {
+    name: "",
+    role: "",
+    phone: "",
+    startView: "main"
+  },
+  groups: [],
+  staff: [],
+  settings: structuredClone(DEFAULT_SETTINGS),
+  tickets: []
+};
+
+const delayedAlertedIds = new Set();
+const knownWaitingIds = new Set();
+let initialSnapshotDone = false;
+let fb = null; // Firebase SDK 참조 객체
+let syncChannel = null;
+
+/* ============================================================================
+ * 유틸리티
+ * ============================================================================ */
+function safeStorageGet(key, fallback = null) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw !== null ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function formatElapsed(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const m = String(Math.floor(sec / 60)).padStart(2, "0");
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function showToast(message, type = "info") {
+  const container = document.getElementById("toastContainer");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+function playAlertTone(isUrgent = false) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isUrgent ? "sawtooth" : "sine";
+    osc.frequency.setValueAtTime(isUrgent ? 880 : 660, ctx.currentTime);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    /* audio blocked before user gesture */
+  }
+}
+
+async function dispatchLocalOrPushNotification(title, body, tag = "kiosk") {
+  if (!state.notifyEnabled) return;
+  playAlertTone(tag.includes("delay"));
+  showToast(`${title}: ${body}`, tag.includes("delay") ? "danger" : "warn");
+
+  if ("Notification" in window && Notification.permission === "granted") {
+    try {
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.showNotification(title, {
+            body,
+            tag,
+            renotify: true,
+            vibrate: [200, 100, 200]
+          });
+          return;
+        }
+      }
+      new Notification(title, { body, tag });
+    } catch {
+      /* fallback already shown via toast */
+    }
+  }
+}
+
+/* ============================================================================
+ * 데이터 계층 (Firebase Firestore vs 로컬 데모 모드)
+ * ============================================================================ */
+async function initDataLayer() {
+  if (state.isFirebase) {
+    try {
+      const [appMod, fsMod, msgMod] = await Promise.all([
+        import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
+        import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"),
+        import("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js")
+      ]);
+      const app = appMod.initializeApp(FIREBASE_CONFIG);
+      const db = fsMod.getFirestore(app);
+      fb = { ...fsMod, ...msgMod, app, db };
+
+      await seedFirebaseIfEmpty();
+      subscribeFirebaseRealtime();
+      return;
+    } catch (err) {
+      console.error("Firebase 초기화 실패, 로컬 데모 모드로 전환:", err);
+      state.isFirebase = false;
+      showToast("Firebase 연결 실패로 로컬 데모 모드로 동작합니다.", "warn");
+    }
+  }
+
+  initDemoMode();
+}
+
+async function seedFirebaseIfEmpty() {
+  const settingsRef = fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config");
+  const settingsSnap = await fb.getDoc(settingsRef);
+  if (!settingsSnap.exists()) {
+    await fb.setDoc(settingsRef, DEFAULT_SETTINGS);
+  }
+
+  const grpSnap = await fb.getDocs(fb.collection(fb.db, COLLECTIONS.GROUPS));
+  if (grpSnap.empty) {
+    for (const g of DEFAULT_GROUPS) {
+      await fb.setDoc(fb.doc(fb.db, COLLECTIONS.GROUPS, g.id), g);
+    }
+  }
+
+  const stfSnap = await fb.getDocs(fb.collection(fb.db, COLLECTIONS.STAFF));
+  if (stfSnap.empty) {
+    for (const s of DEFAULT_STAFF) {
+      await fb.setDoc(fb.doc(fb.db, COLLECTIONS.STAFF, s.id), s);
+    }
+  }
+}
+
+function subscribeFirebaseRealtime() {
+  fb.onSnapshot(fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config"), (snap) => {
+    if (snap.exists()) {
+      state.settings = { ...DEFAULT_SETTINGS, ...snap.data() };
+      renderAll();
+    }
+  });
+
+  fb.onSnapshot(fb.collection(fb.db, COLLECTIONS.GROUPS), (snap) => {
+    state.groups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (state.selectedGroupId !== "all" && !state.groups.some((g) => g.id === state.selectedGroupId)) {
+      state.selectedGroupId = "all";
+    }
+    renderAll();
+  });
+
+  fb.onSnapshot(fb.collection(fb.db, COLLECTIONS.STAFF), (snap) => {
+    state.staff = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderAll();
+  });
+
+  const q = fb.query(
+    fb.collection(fb.db, COLLECTIONS.TICKETS),
+    fb.orderBy("createdAt", "desc")
+  );
+  fb.onSnapshot(q, (snap) => {
+    const nextTickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    handleTicketNotifications(nextTickets);
+    state.tickets = nextTickets;
+    initialSnapshotDone = true;
+    renderAll();
+  });
+}
+
+function initDemoMode() {
+  const saved = safeStorageGet(STORAGE_KEYS.DEMO_STATE, null);
+  if (saved) {
+    state.groups = saved.groups || structuredClone(DEFAULT_GROUPS);
+    state.staff = saved.staff || structuredClone(DEFAULT_STAFF);
+    state.settings = { ...DEFAULT_SETTINGS, ...(saved.settings || {}) };
+    state.tickets = saved.tickets || [];
+  } else {
+    state.groups = structuredClone(DEFAULT_GROUPS);
+    state.staff = structuredClone(DEFAULT_STAFF);
+    state.settings = structuredClone(DEFAULT_SETTINGS);
+    state.tickets = [];
+    persistDemoState();
+  }
+
+  state.tickets.forEach((t) => {
+    if (t.status === "대기중") knownWaitingIds.add(t.id);
+  });
+  initialSnapshotDone = true;
+  renderAll();
+
+  if ("BroadcastChannel" in window) {
+    syncChannel = new BroadcastChannel("material_kiosk_sync");
+    syncChannel.onmessage = (ev) => {
+      if (ev.data?.type === "SYNC_STATE") {
+        const incoming = ev.data.payload;
+        handleTicketNotifications(incoming.tickets || []);
+        state.groups = incoming.groups;
+        state.staff = incoming.staff;
+        state.settings = incoming.settings;
+        state.tickets = incoming.tickets;
+        renderAll();
+      }
+    };
+  }
+}
+
+function persistDemoState() {
+  const payload = {
+    groups: state.groups,
+    staff: state.staff,
+    settings: state.settings,
+    tickets: state.tickets
+  };
+  safeStorageSet(STORAGE_KEYS.DEMO_STATE, payload);
+  if (syncChannel) {
+    syncChannel.postMessage({ type: "SYNC_STATE", payload });
+  }
+}
+
+function getAssignedGroupIdsForCurrentWorker() {
+  let myStaffId = state.personal.staffId || "";
+  if (!myStaffId && state.personal.name) {
+    const matched = state.staff.find((s) => s.name === state.personal.name);
+    if (matched) myStaffId = matched.id;
+  }
+  if (!myStaffId) return [];
+  return state.groups
+    .filter((g) => (g.staffIds || []).includes(myStaffId))
+    .map((g) => g.id);
+}
+
+function isCurrentWorkerAssignedToGroup(groupId) {
+  return getAssignedGroupIdsForCurrentWorker().includes(groupId);
+}
+
+function handleTicketNotifications(nextTickets) {
+  for (const t of nextTickets) {
+    if (t.status === "대기중" && !knownWaitingIds.has(t.id)) {
+      knownWaitingIds.add(t.id);
+      if (initialSnapshotDone && isCurrentWorkerAssignedToGroup(t.groupId)) {
+        const grp = state.groups.find((g) => g.id === t.groupId);
+        dispatchLocalOrPushNotification(
+          `[${grp?.name || "자재불출"}] 신규 대기 요청`,
+          `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`,
+          `new-${t.id}`
+        );
+      }
+    }
+  }
+}
+
+/* ============================================================================
+ * 티켓 CRUD & 트랜잭션 로직
+ * ============================================================================ */
+function generateNextTicketNumber() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const startOfDay = today.getTime();
+  const todayCount = state.tickets.filter((t) => t.createdAt >= startOfDay).length;
+  return `A-${String(todayCount + 1).padStart(3, "0")}`;
+}
+
+async function createTicket({ buttonId, quantity, phone }) {
+  const btn = state.settings.buttons.find((b) => b.id === buttonId);
+  if (!btn) return null;
+
+  const ticketId = `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const ticketNumber = generateNextTicketNumber();
+  const ticket = {
+    id: ticketId,
+    ticketNumber,
+    buttonId: btn.id,
+    buttonName: btn.label,
+    groupId: btn.groupId,
+    quantity: String(quantity || "").trim() || "1개",
+    phone: (phone || "").trim(),
+    status: "대기중",
+    responderName: "",
+    createdAt: Date.now(),
+    acceptedAt: null,
+    completedAt: null
+  };
+
+  if (state.isFirebase && fb) {
+    await fb.setDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId), ticket);
+  } else {
+    state.tickets.unshift(ticket);
+    knownWaitingIds.add(ticketId);
+    persistDemoState();
+    if (isCurrentWorkerAssignedToGroup(ticket.groupId)) {
+      const grp = state.groups.find((g) => g.id === ticket.groupId);
+      dispatchLocalOrPushNotification(
+        `[${grp?.name || "자재불출"}] 신규 대기 요청`,
+        `${ticket.ticketNumber} · ${ticket.buttonName} (수량: ${ticket.quantity})`,
+        `new-${ticket.id}`
+      );
+    }
+    renderAll();
+  }
+  return ticket;
+}
+
+async function respondToTicket(ticketId) {
+  const responderName = state.personal.name.trim();
+  if (!responderName) {
+    showToast("개인설정에서 먼저 이름(담당자)을 입력해 주세요.", "warn");
+    switchView("personal");
+    return;
+  }
+
+  const now = Date.now();
+
+  if (state.isFirebase && fb) {
+    try {
+      // 동일 응대자의 기존 접수중 건을 완료로 변경
+      const existingActive = state.tickets.filter(
+        (t) => t.status === "접수중" && t.responderName === responderName && t.id !== ticketId
+      );
+      for (const oldT of existingActive) {
+        await fb.updateDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, oldT.id), {
+          status: "완료",
+          completedAt: now
+        });
+      }
+
+      // 트랜잭션으로 중복 응대 원천 차단
+      await fb.runTransaction(fb.db, async (tx) => {
+        const ref = fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error("요청 건을 찾을 수 없습니다.");
+        const data = snap.data();
+        if (data.status !== "대기중") {
+          throw new Error(`이미 '${data.status}' 상태입니다. (응대자: ${data.responderName || "-"})`);
+        }
+        tx.update(ref, {
+          status: "접수중",
+          responderName,
+          acceptedAt: now
+        });
+      });
+      showToast("응대 접수가 완료되었습니다.", "success");
+    } catch (err) {
+      showToast(err.message || "중복 응대 불가", "danger");
+    }
+    return;
+  }
+
+  // 데모 모드 처리
+  const target = state.tickets.find((t) => t.id === ticketId);
+  if (!target || target.status !== "대기중") {
+    showToast("이미 다른 담당자가 응대 중인 건입니다.", "danger");
+    return;
+  }
+  state.tickets.forEach((t) => {
+    if (t.status === "접수중" && t.responderName === responderName) {
+      t.status = "완료";
+      t.completedAt = now;
+    }
+  });
+  target.status = "접수중";
+  target.responderName = responderName;
+  target.acceptedAt = now;
+  persistDemoState();
+  renderAll();
+  showToast(`${target.ticketNumber} 응대 시작 (${responderName})`, "success");
+}
+
+async function updateTicketStatus(ticketId, nextStatus) {
+  const now = Date.now();
+  if (state.isFirebase && fb) {
+    await fb.updateDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId), {
+      status: nextStatus,
+      completedAt: now
+    });
+  } else {
+    const target = state.tickets.find((t) => t.id === ticketId);
+    if (target) {
+      target.status = nextStatus;
+      target.completedAt = now;
+      persistDemoState();
+      renderAll();
+    }
+  }
+  showToast(`상태가 '${nextStatus}'(으)로 변경되었습니다.`, "info");
+}
+
+/* ============================================================================
+ * 5분 타임스탬프 기반 감시 루프 (지연 알림 + 접수중 자동 완료)
+ * ============================================================================ */
+function startTimestampWatcher() {
+  setInterval(async () => {
+    const now = Date.now();
+    let demoChanged = false;
+
+    for (const t of state.tickets) {
+      if (t.status === "대기중") {
+        const elapsed = now - t.createdAt;
+        if (elapsed >= TIMING.DELAY_ALERT_MS && !delayedAlertedIds.has(t.id)) {
+          delayedAlertedIds.add(t.id);
+          if (isCurrentWorkerAssignedToGroup(t.groupId)) {
+            const grp = state.groups.find((g) => g.id === t.groupId);
+            dispatchLocalOrPushNotification(
+              `[지연 알림 5분+] ${grp?.name || ""}`,
+              `${t.ticketNumber} (${t.buttonName}) 대기 시간이 5분을 초과했습니다!`,
+              `delay-${t.id}`
+            );
+          }
+        }
+      } else if (t.status === "접수중" && t.acceptedAt) {
+        if (now - t.acceptedAt >= TIMING.AUTO_COMPLETE_MS) {
+          if (state.isFirebase && fb) {
+            fb.updateDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, t.id), {
+              status: "완료",
+              completedAt: now
+            }).catch(() => {});
+          } else {
+            t.status = "완료";
+            t.completedAt = now;
+            demoChanged = true;
+          }
+        }
+      }
+    }
+
+    if (demoChanged) {
+      persistDemoState();
+      renderAll();
+    } else {
+      refreshLiveTimersOnly();
+    }
+  }, 1000);
+}
+
+function refreshLiveTimersOnly() {
+  const now = Date.now();
+  document.querySelectorAll("[data-timer-ts]").forEach((el) => {
+    const ts = Number(el.dataset.timerTs);
+    if (ts) el.textContent = formatElapsed(now - ts);
+  });
+}
+
+/* ============================================================================
+ * PWA Service Worker & FCM 웹 푸시
+ * ============================================================================ */
+async function registerServiceWorkers() {
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    await navigator.serviceWorker.register("./service-worker.js");
+    if (state.isFirebase) {
+      await navigator.serviceWorker.register("./firebase-messaging-sw.js");
+    }
+  } catch (err) {
+    console.warn("Service Worker 등록 생략/실패:", err);
+  }
+}
+
+async function syncPushTokenMetadata() {
+  if (!state.isFirebase || !fb || !state.fcmToken) return;
+  try {
+    await fb.setDoc(fb.doc(fb.db, COLLECTIONS.PUSH_TOKENS, state.fcmToken), {
+      token: state.fcmToken,
+      staffId: state.personal.staffId || "",
+      workerName: state.personal.name || "미설정",
+      assignedGroupIds: getAssignedGroupIdsForCurrentWorker(),
+      updatedAt: Date.now(),
+      userAgent: navigator.userAgent.slice(0, 120)
+    });
+  } catch (err) {
+    console.warn("FCM 토큰 메타데이터 동기화 실패:", err);
+  }
+}
+
+async function enableWebPush() {
+  if (!("Notification" in window)) {
+    showToast("이 브라우저는 웹 알림을 지원하지 않습니다.", "warn");
+    return false;
+  }
+
+  let perm = Notification.permission;
+  if (perm === "default") {
+    perm = await Notification.requestPermission();
+  }
+
+  updatePushGuideLabels();
+
+  if (perm !== "granted") {
+    showToast("알림 권한이 허용되지 않았습니다. 브라우저 설정을 확인하세요.", "danger");
+    return false;
+  }
+
+  if (state.isFirebase && fb && FCM_VAPID_KEY && FCM_VAPID_KEY !== "YOUR_VAPID_KEY") {
+    try {
+      const messaging = fb.getMessaging(fb.app);
+      const swReg = await navigator.serviceWorker.getRegistration("./firebase-messaging-sw.js");
+      const token = await fb.getToken(messaging, {
+        vapidKey: FCM_VAPID_KEY,
+        serviceWorkerRegistration: swReg
+      });
+      if (token) {
+        state.fcmToken = token;
+        await syncPushTokenMetadata();
+        fb.onMessage(messaging, (payload) => {
+          const title = payload.notification?.title || payload.data?.title || "자재수령대기 알림";
+          const body = payload.notification?.body || payload.data?.body || "";
+          dispatchLocalOrPushNotification(title, body, "fcm-fg");
+        });
+      }
+    } catch (err) {
+      console.warn("FCM 토큰 발급 실패:", err);
+    }
+  }
+  updatePushGuideLabels();
+  return true;
+}
+
+function checkIosInstallBanner() {
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const dismissed = safeStorageGet(STORAGE_KEYS.IOS_BANNER_DISMISSED, false);
+  const banner = document.getElementById("iosInstallBanner");
+  if (isIos && !isStandalone && !dismissed) {
+    banner.classList.remove("hidden");
+  } else {
+    banner.classList.add("hidden");
+  }
+}
+
+function updatePushGuideLabels() {
+  const permEl = document.getElementById("permissionStateLabel");
+  const tokenEl = document.getElementById("fcmTokenStateLabel");
+  if (permEl) {
+    permEl.textContent = "Notification" in window ? Notification.permission : "미지원";
+  }
+  if (tokenEl) {
+    tokenEl.textContent = state.fcmToken
+      ? `등록 완료 (${state.fcmToken.slice(0, 14)}...)`
+      : state.isFirebase
+        ? "미등록 (알림 ON 시 자동 발급)"
+        : "로컬 데모 모드 (브라우저/인앱 알림 동작)";
+  }
+}
+
+/* ============================================================================
+ * 렌더링 함수
+ * ============================================================================ */
+function renderAll() {
+  renderHeaderAndNav();
+  renderMainView();
+  renderGroupView();
+  renderPersonalView();
+  if (state.adminUnlocked) {
+    renderAdminView();
+  }
+}
+
+function renderPersonalView() {
+  const sel = document.getElementById("personalNameSelect");
+  if (!sel) return;
+  const currentName = state.personal.name || "";
+  sel.innerHTML = [
+    `<option value="">전체설정에 등록된 담당자를 선택하세요</option>`,
+    ...state.staff.map(
+      (s) =>
+        `<option value="${escapeHtml(s.id)}" ${s.name === currentName || s.id === state.personal.staffId ? "selected" : ""}>${escapeHtml(s.name)}</option>`
+    )
+  ].join("");
+
+  const matched = state.staff.find(
+    (s) => s.id === sel.value || (currentName && s.name === currentName)
+  );
+  if (matched) {
+    state.personal.staffId = matched.id;
+    state.personal.name = matched.name;
+    state.personal.role = matched.role || "";
+    state.personal.phone = matched.phone || "";
+    document.getElementById("personalRole").value = state.personal.role;
+    document.getElementById("personalPhone").value = state.personal.phone;
+  } else {
+    document.getElementById("personalRole").value = "";
+    document.getElementById("personalPhone").value = "";
+  }
+}
+
+function renderHeaderAndNav() {
+  const workerBadge = document.getElementById("workerBadge");
+  workerBadge.textContent = state.personal.name
+    ? `담당자: ${state.personal.name}${state.personal.role ? ` (${state.personal.role})` : ""}`
+    : "담당자: 미설정";
+
+  const toggle = document.getElementById("globalNotifyToggle");
+  if (toggle) toggle.checked = state.notifyEnabled;
+
+  const waitingTotal = state.tickets.filter((t) => t.status === "대기중").length;
+  const navBadge = document.getElementById("navWaitingBadge");
+  if (waitingTotal > 0) {
+    navBadge.textContent = waitingTotal;
+    navBadge.classList.remove("hidden");
+  } else {
+    navBadge.classList.add("hidden");
+  }
+}
+
+function renderMainView() {
+  const cfg = state.settings;
+  document.getElementById("kioskPromptTitle").textContent = cfg.promptTitle;
+  document.getElementById("kioskPromptSubtitle").textContent = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
+  document.getElementById("dashboardTitle").textContent = cfg.dashboardTitle;
+  document.getElementById("labelWaitingCount").textContent = cfg.waitingLabel;
+  document.getElementById("labelActiveCount").textContent = cfg.activeLabel;
+  document.getElementById("labelWaitingList").textContent = `${cfg.waitingLabel} 리스트`;
+  document.getElementById("labelActiveList").textContent = `${cfg.activeLabel} 리스트`;
+
+  const grid = document.getElementById("kioskButtonGrid");
+  grid.style.gridTemplateColumns = `repeat(${Math.max(1, Math.min(4, Number(cfg.gridCols) || 2))}, minmax(0, 1fr))`;
+
+  const activeButtons = (cfg.buttons || []).slice(0, Number(cfg.buttonCount) || 4);
+  grid.innerHTML = activeButtons
+    .map((btn) => {
+      const bg = btn.bg || cfg.defaultBg;
+      const color = btn.color || cfg.defaultText;
+      return `
+        <button type="button"
+          class="kiosk-btn size-${cfg.buttonSize} shape-${cfg.buttonShape}"
+          style="background:${escapeHtml(bg)};color:${escapeHtml(color)};"
+          data-request-btn="${escapeHtml(btn.id)}">
+          <span>${escapeHtml(btn.label)}</span>
+        </button>
+      `;
+    })
+    .join("");
+
+  const waiting = state.tickets.filter((t) => t.status === "대기중").sort((a, b) => a.createdAt - b.createdAt);
+  const active = state.tickets.filter((t) => t.status === "접수중").sort((a, b) => a.acceptedAt - b.acceptedAt);
+
+  document.getElementById("waitingCountNum").textContent = `${waiting.length}명`;
+  document.getElementById("activeCountNum").textContent = `${active.length}명`;
+
+  const waitListEl = document.getElementById("mainWaitingList");
+  waitListEl.innerHTML = waiting.length
+    ? waiting
+        .map(
+          (t) => `
+          <li class="ticket-mini-item">
+            <span class="ticket-no">${escapeHtml(t.ticketNumber)}</span>
+            <span>${escapeHtml(t.buttonName)}</span>
+          </li>`
+        )
+        .join("")
+    : `<li class="empty-state">대기 중인 요청이 없습니다.</li>`;
+
+  const actListEl = document.getElementById("mainActiveList");
+  actListEl.innerHTML = active.length
+    ? active
+        .map(
+          (t) => `
+          <li class="ticket-mini-item">
+            <span class="ticket-no">${escapeHtml(t.ticketNumber)}</span>
+            <span>${escapeHtml(t.buttonName)}</span>
+            <strong>${escapeHtml(t.responderName || "담당자")}</strong>
+          </li>`
+        )
+        .join("")
+    : `<li class="empty-state">접수 중인 요청이 없습니다.</li>`;
+}
+
+function renderPhoneDisplay(phone) {
+  const clean = (phone || "").trim();
+  if (!clean) return '<span class="muted">미입력</span>';
+  const tel = clean.replace(/[^0-9+*#]/g, "");
+  return `<a href="tel:${escapeHtml(tel)}" class="phone-link">${escapeHtml(clean)}</a>`;
+}
+
+function renderGroupView() {
+  const selector = document.getElementById("groupSelector");
+  const tabBar = document.getElementById("groupTabBar");
+
+  selector.innerHTML = [
+    `<option value="all">전체</option>`,
+    ...state.groups.map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`)
+  ].join("");
+  selector.value = state.selectedGroupId;
+
+  const totalWait = state.tickets.filter((t) => t.status === "대기중").length;
+  tabBar.innerHTML = [
+    `<button type="button" class="group-tab-btn ${state.selectedGroupId === "all" ? "active" : ""}" data-select-group="all">전체 (${totalWait})</button>`,
+    ...state.groups.map((g) => {
+      const waitCnt = state.tickets.filter((t) => t.groupId === g.id && t.status === "대기중").length;
+      const isActive = g.id === state.selectedGroupId;
+      return `
+        <button type="button" class="group-tab-btn ${isActive ? "active" : ""}" data-select-group="${escapeHtml(g.id)}">
+          ${escapeHtml(g.name)} (${waitCnt})
+        </button>
+      `;
+    })
+  ].join("");
+
+  const now = Date.now();
+  const groupTickets = state.selectedGroupId === "all"
+    ? state.tickets
+    : state.tickets.filter((t) => t.groupId === state.selectedGroupId);
+  const waiting = groupTickets.filter((t) => t.status === "대기중").sort((a, b) => a.createdAt - b.createdAt);
+  const active = groupTickets.filter((t) => t.status === "접수중").sort((a, b) => a.acceptedAt - b.acceptedAt);
+  const history = groupTickets
+    .filter((t) => t.status === "완료" || t.status === "취소")
+    .sort((a, b) => (b.completedAt || b.createdAt) - (a.completedAt || a.createdAt))
+    .slice(0, 20);
+
+  document.getElementById("groupWaitingCount").textContent = waiting.length;
+  document.getElementById("groupActiveCount").textContent = active.length;
+  document.getElementById("groupHistoryCount").textContent = history.length;
+
+  document.getElementById("groupWaitingCards").innerHTML = waiting.length
+    ? waiting
+        .map((t) => {
+          const isDelayed = now - t.createdAt >= TIMING.DELAY_ALERT_MS;
+          return `
+            <div class="ticket-card ${isDelayed ? "delayed" : ""}">
+              <div class="ticket-card-top">
+                <span class="ticket-no">${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
+                <div>
+                  ${isDelayed ? `<span class="badge-delay">5분 지연</span>` : ""}
+                  <span class="badge-timer" data-timer-ts="${t.createdAt}">${formatElapsed(now - t.createdAt)}</span>
+                </div>
+              </div>
+              <div class="ticket-meta">
+                <span>수량: <strong>${escapeHtml(t.quantity)}</strong></span>
+                <span>연락처: ${renderPhoneDisplay(t.phone)}</span>
+              </div>
+              <div class="ticket-actions">
+                <button type="button" class="btn-primary" data-respond-id="${escapeHtml(t.id)}">응대</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div class="empty-state">대기 중인 요청이 없습니다.</div>`;
+
+  document.getElementById("groupActiveCards").innerHTML = active.length
+    ? active
+        .map((t) => {
+          const baseTs = t.acceptedAt || t.createdAt;
+          return `
+            <div class="ticket-card">
+              <div class="ticket-card-top">
+                <span class="ticket-no">${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
+                <span class="badge-timer" data-timer-ts="${baseTs}">${formatElapsed(now - baseTs)}</span>
+              </div>
+              <div class="ticket-meta">
+                <span>응대자: <strong>${escapeHtml(t.responderName)}</strong></span>
+                <span>수량: <strong>${escapeHtml(t.quantity)}</strong></span>
+                <span>연락처: ${renderPhoneDisplay(t.phone)}</span>
+              </div>
+              <div class="ticket-actions">
+                <button type="button" class="btn-success" data-complete-id="${escapeHtml(t.id)}">완료</button>
+                <button type="button" class="btn-danger" data-cancel-id="${escapeHtml(t.id)}">취소</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div class="empty-state">현재 응대 중인 건이 없습니다.</div>`;
+
+  document.getElementById("groupHistoryCards").innerHTML = history.length
+    ? history
+        .map(
+          (t) => `
+          <div class="ticket-card">
+            <div class="ticket-card-top">
+              <span class="ticket-no">${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
+              <span class="pill">${escapeHtml(t.status)}</span>
+            </div>
+            <div class="ticket-meta">
+              <span>응대자: ${escapeHtml(t.responderName || "-")}</span>
+              <span>수량: ${escapeHtml(t.quantity)}</span>
+              <span>연락처: ${renderPhoneDisplay(t.phone)}</span>
+            </div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div class="empty-state">완료/취소 내역이 없습니다.</div>`;
+}
+
+function renderAdminView() {
+  const cfg = state.settings;
+  document.getElementById("cfgDashboardTitle").value = cfg.dashboardTitle;
+  document.getElementById("cfgPromptTitle").value = cfg.promptTitle;
+  document.getElementById("cfgPromptSubtitle").value = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
+  document.getElementById("cfgQuantityOptions").value = (cfg.quantityOptions || DEFAULT_SETTINGS.quantityOptions).join(", ");
+  document.getElementById("cfgWaitingLabel").value = cfg.waitingLabel;
+  document.getElementById("cfgActiveLabel").value = cfg.activeLabel;
+  document.getElementById("cfgButtonCount").value = cfg.buttonCount;
+  document.getElementById("cfgGridCols").value = String(cfg.gridCols);
+  document.getElementById("cfgButtonSize").value = cfg.buttonSize;
+  document.getElementById("cfgButtonShape").value = cfg.buttonShape;
+  document.getElementById("cfgDefaultBg").value = cfg.defaultBg;
+  document.getElementById("cfgDefaultText").value = cfg.defaultText;
+
+  // 버튼 개수에 맞춰 배열 길이 보정
+  const count = Math.max(1, Math.min(12, Number(cfg.buttonCount) || 4));
+  while (cfg.buttons.length < count) {
+    cfg.buttons.push({
+      id: `btn_${Date.now()}_${cfg.buttons.length}`,
+      label: `요청 버튼 ${cfg.buttons.length + 1}`,
+      groupId: state.groups[0]?.id || "",
+      bg: cfg.defaultBg,
+      color: cfg.defaultText
+    });
+  }
+
+  const btnList = document.getElementById("adminButtonList");
+  btnList.innerHTML = cfg.buttons
+    .slice(0, count)
+    .map(
+      (b, idx) => `
+      <div class="admin-item-row" data-btn-idx="${idx}">
+        <div class="admin-item-inline">
+          <strong>버튼 #${idx + 1}</strong>
+          <input type="text" class="cfg-btn-label" value="${escapeHtml(b.label)}" placeholder="버튼 텍스트" />
+          <select class="cfg-btn-group">
+            ${state.groups
+              .map(
+                (g) =>
+                  `<option value="${escapeHtml(g.id)}" ${g.id === b.groupId ? "selected" : ""}>${escapeHtml(g.name)}</option>`
+              )
+              .join("")}
+          </select>
+          <label>배경 <input type="color" class="cfg-btn-bg" value="${escapeHtml(b.bg || cfg.defaultBg)}" /></label>
+          <label>글자 <input type="color" class="cfg-btn-color" value="${escapeHtml(b.color || cfg.defaultText)}" /></label>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+
+  // 그룹 목록 & 담당자 배정
+  const grpList = document.getElementById("adminGroupList");
+  grpList.innerHTML = state.groups
+    .map((g) => {
+      const staffCheckboxes = state.staff
+        .map((s) => {
+          const checked = (g.staffIds || []).includes(s.id) ? "checked" : "";
+          return `
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.82rem;">
+              <input type="checkbox" data-assign-group="${escapeHtml(g.id)}" data-assign-staff="${escapeHtml(s.id)}" ${checked} />
+              ${escapeHtml(s.name)}
+            </label>
+          `;
+        })
+        .join("");
+
+      return `
+        <div class="admin-item-row">
+          <div class="admin-item-inline">
+            <input type="text" value="${escapeHtml(g.name)}" data-rename-group="${escapeHtml(g.id)}" />
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn-secondary" data-save-group="${escapeHtml(g.id)}">이름 저장</button>
+              <button type="button" class="btn-danger" data-delete-group="${escapeHtml(g.id)}">삭제</button>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;">
+            <span class="muted">배정 담당자:</span>
+            ${staffCheckboxes || '<span class="muted">등록된 담당자 없음</span>'}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  // 담당자 목록
+  const stfList = document.getElementById("adminStaffList");
+  stfList.innerHTML = state.staff.length
+    ? state.staff
+        .map(
+          (s) => `
+          <div class="admin-item-row">
+            <div class="admin-item-inline">
+              <span><strong>${escapeHtml(s.name)}</strong> (${escapeHtml(s.role || "담당자")} · ${escapeHtml(s.phone || "-")})</span>
+              <button type="button" class="btn-danger" data-delete-staff="${escapeHtml(s.id)}">삭제</button>
+            </div>
+          </div>
+        `
+        )
+        .join("")
+    : `<div class="empty-state">등록된 담당자가 없습니다.</div>`;
+}
+
+/* ============================================================================
+ * 화면 전환 & 모달 제어
+ * ============================================================================ */
+function openPasswordModal(action, titleText) {
+  state.pendingPasswordAction = action;
+  const titleEl = document.querySelector("#passwordModal .modal-header h3");
+  if (titleEl && titleText) titleEl.textContent = titleText;
+  document.getElementById("adminPasswordInput").value = "";
+  document.getElementById("passwordErrorMsg").classList.add("hidden");
+  document.getElementById("passwordModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("adminPasswordInput").focus(), 50);
+}
+
+function switchView(viewName) {
+  if (viewName === "admin" && !state.adminUnlocked) {
+    openPasswordModal("admin", "전체설정 비밀번호 확인");
+    return;
+  }
+
+  state.currentView = viewName;
+  document.querySelectorAll(".nav-tab").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.view === viewName);
+  });
+  document.querySelectorAll(".view").forEach((v) => {
+    v.classList.toggle("active", v.id === `view-${viewName}`);
+  });
+
+  if (viewName === "admin") renderAdminView();
+}
+
+function closeModal(id) {
+  document.getElementById(id)?.classList.add("hidden");
+}
+
+/* ============================================================================
+ * 관리자 저장 헬퍼
+ * ============================================================================ */
+async function saveSettingsToStore(newSettings) {
+  state.settings = newSettings;
+  if (state.isFirebase && fb) {
+    await fb.setDoc(fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config"), newSettings);
+  } else {
+    persistDemoState();
+    renderAll();
+  }
+}
+
+async function saveGroupToStore(group) {
+  if (state.isFirebase && fb) {
+    await fb.setDoc(fb.doc(fb.db, COLLECTIONS.GROUPS, group.id), group);
+  } else {
+    const idx = state.groups.findIndex((g) => g.id === group.id);
+    if (idx >= 0) state.groups[idx] = group;
+    else state.groups.push(group);
+    persistDemoState();
+    renderAll();
+  }
+}
+
+async function deleteGroupFromStore(groupId) {
+  if (state.groups.length <= 1) {
+    showToast("최소 1개의 그룹이 필요합니다.", "warn");
+    return;
+  }
+  if (state.isFirebase && fb) {
+    await fb.deleteDoc(fb.doc(fb.db, COLLECTIONS.GROUPS, groupId));
+  } else {
+    state.groups = state.groups.filter((g) => g.id !== groupId);
+    if (state.selectedGroupId === groupId) {
+      state.selectedGroupId = state.groups[0].id;
+    }
+    persistDemoState();
+    renderAll();
+  }
+}
+
+async function saveStaffToStore(staff) {
+  if (state.isFirebase && fb) {
+    await fb.setDoc(fb.doc(fb.db, COLLECTIONS.STAFF, staff.id), staff);
+  } else {
+    const idx = state.staff.findIndex((s) => s.id === staff.id);
+    if (idx >= 0) state.staff[idx] = staff;
+    else state.staff.push(staff);
+    persistDemoState();
+    renderAll();
+  }
+}
+
+async function deleteStaffFromStore(staffId) {
+  if (state.isFirebase && fb) {
+    await fb.deleteDoc(fb.doc(fb.db, COLLECTIONS.STAFF, staffId));
+  } else {
+    state.staff = state.staff.filter((s) => s.id !== staffId);
+    state.groups.forEach((g) => {
+      g.staffIds = (g.staffIds || []).filter((id) => id !== staffId);
+    });
+    persistDemoState();
+    renderAll();
+  }
+}
+
+/* ============================================================================
+ * 이벤트 바인딩
+ * ============================================================================ */
+function bindEvents() {
+  function setKioskFullscreen(enable) {
+    state.isKioskFullscreen = enable;
+    const shell = document.getElementById("app");
+    const btn = document.getElementById("fullscreenToggleBtn");
+    const enterIcon = document.getElementById("fsIconEnter");
+    const exitIcon = document.getElementById("fsIconExit");
+
+    shell.classList.toggle("kiosk-fullscreen", enable);
+    btn.classList.toggle("active", enable);
+    enterIcon.classList.toggle("hidden", enable);
+    exitIcon.classList.toggle("hidden", !enable);
+    btn.title = enable ? "전체화면 해제 (비밀번호 필요)" : "전체화면 전환";
+
+    try {
+      if (enable && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else if (!enable && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch {
+      /* ignore fullscreen API restrictions */
+    }
+  }
+
+  // 메인화면 전체화면 아이콘 버튼 토글 (해제 시 비밀번호 확인)
+  document.getElementById("fullscreenToggleBtn").addEventListener("click", () => {
+    if (!state.isKioskFullscreen) {
+      setKioskFullscreen(true);
+    } else {
+      openPasswordModal("exitFullscreen", "전체화면 해제 비밀번호 확인");
+    }
+  });
+
+  // 네비게이션 탭
+  document.querySelectorAll(".nav-tab").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  // 알림 ON/OFF 스위치
+  document.getElementById("globalNotifyToggle").addEventListener("change", async (e) => {
+    const wantOn = e.target.checked;
+    if (wantOn) {
+      await enableWebPush();
+    }
+    state.notifyEnabled = wantOn;
+    safeStorageSet(STORAGE_KEYS.NOTIFY, wantOn);
+    renderHeaderAndNav();
+    showToast(wantOn ? "현재 기기 알림이 켜졌습니다." : "현재 기기 알림이 꺼졌습니다.", "info");
+  });
+
+  // 푸시 안내 모달
+  document.getElementById("pushGuideBtn").addEventListener("click", () => {
+    updatePushGuideLabels();
+    document.getElementById("pushGuideModal").classList.remove("hidden");
+  });
+
+  document.getElementById("requestPermissionBtn").addEventListener("click", async () => {
+    const ok = await enableWebPush();
+    if (ok) {
+      state.notifyEnabled = true;
+      safeStorageSet(STORAGE_KEYS.NOTIFY, true);
+      renderHeaderAndNav();
+      showToast("알림 권한이 허용되었습니다.", "success");
+    }
+  });
+
+  document.getElementById("dismissIosBannerBtn").addEventListener("click", () => {
+    safeStorageSet(STORAGE_KEYS.IOS_BANNER_DISMISSED, true);
+    document.getElementById("iosInstallBanner").classList.add("hidden");
+  });
+
+  // 모달 닫기
+  document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+  });
+
+  // 메인화면 버튼 클릭 -> 요청 팝업 (수량 버튼 렌더링 및 첫 번째 버튼 기본 선택)
+  document.getElementById("kioskButtonGrid").addEventListener("click", (e) => {
+    const btnEl = e.target.closest("[data-request-btn]");
+    if (!btnEl) return;
+    const btn = state.settings.buttons.find((b) => b.id === btnEl.dataset.requestBtn);
+    if (!btn) return;
+    const grp = state.groups.find((g) => g.id === btn.groupId);
+    document.getElementById("reqButtonId").value = btn.id;
+    document.getElementById("reqButtonName").textContent = btn.label;
+    document.getElementById("reqGroupName").textContent = grp?.name || "미지정";
+
+    const opts = (state.settings.quantityOptions && state.settings.quantityOptions.length)
+      ? state.settings.quantityOptions
+      : DEFAULT_SETTINGS.quantityOptions;
+    const qtyGrid = document.getElementById("reqQuantityButtons");
+    qtyGrid.innerHTML = opts
+      .map((opt, idx) => `<button type="button" class="qty-option-btn ${idx === 0 ? "active" : ""}" data-qty-val="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`)
+      .join("");
+    document.getElementById("reqQuantity").value = opts[0];
+    document.getElementById("reqPhone").value = "";
+    document.getElementById("requestModal").classList.remove("hidden");
+  });
+
+  document.getElementById("reqQuantityButtons").addEventListener("click", (e) => {
+    const qBtn = e.target.closest("[data-qty-val]");
+    if (!qBtn) return;
+    document.querySelectorAll("#reqQuantityButtons .qty-option-btn").forEach((el) => el.classList.remove("active"));
+    qBtn.classList.add("active");
+    document.getElementById("reqQuantity").value = qBtn.dataset.qtyVal;
+  });
+
+  function formatKoreanPhoneDigits(digits) {
+    if (digits.length <= 3) return digits;
+    if (digits.length <= 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+    return `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7, 11)}`;
+  }
+
+  document.getElementById("phoneTenkey").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-key]");
+    if (!btn) return;
+    const input = document.getElementById("reqPhone");
+    let digits = input.value.replace(/[^0-9]/g, "");
+    const key = btn.dataset.key;
+    if (key === "clear") {
+      digits = "";
+    } else if (key === "back") {
+      digits = digits.slice(0, -1);
+    } else if (digits.length < 11) {
+      digits += key;
+    }
+    input.value = formatKoreanPhoneDigits(digits);
+  });
+
+  // 요청 폼 제출
+  document.getElementById("requestForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const buttonId = document.getElementById("reqButtonId").value;
+    const quantity = document.getElementById("reqQuantity").value;
+    const phone = document.getElementById("reqPhone").value;
+    const ticket = await createTicket({ buttonId, quantity, phone });
+    closeModal("requestModal");
+    if (ticket) {
+      document.getElementById("issuedNumberDisplay").textContent = ticket.ticketNumber;
+      document.getElementById("issuedDetailText").textContent = `${ticket.buttonName} · 수량 ${ticket.quantity}`;
+      document.getElementById("ticketIssuedModal").classList.remove("hidden");
+    }
+  });
+
+  // 그룹 선택 & 탭
+  document.getElementById("groupSelector").addEventListener("change", (e) => {
+    state.selectedGroupId = e.target.value;
+    renderGroupView();
+  });
+
+  document.getElementById("groupTabBar").addEventListener("click", (e) => {
+    const tab = e.target.closest("[data-select-group]");
+    if (!tab) return;
+    state.selectedGroupId = tab.dataset.selectGroup;
+    renderGroupView();
+  });
+
+  // 그룹 화면 카드 액션 (응대 / 완료 / 취소)
+  document.getElementById("view-group").addEventListener("click", (e) => {
+    const respBtn = e.target.closest("[data-respond-id]");
+    if (respBtn) return respondToTicket(respBtn.dataset.respondId);
+
+    const compBtn = e.target.closest("[data-complete-id]");
+    if (compBtn) return updateTicketStatus(compBtn.dataset.completeId, "완료");
+
+    const cancelBtn = e.target.closest("[data-cancel-id]");
+    if (cancelBtn) return updateTicketStatus(cancelBtn.dataset.cancelId, "취소");
+  });
+
+  // 개인설정 이름 드롭다운 선택 시 역할/전화번호 자동 입력
+  document.getElementById("personalNameSelect").addEventListener("change", (e) => {
+    const staff = state.staff.find((s) => s.id === e.target.value);
+    if (staff) {
+      document.getElementById("personalRole").value = staff.role || "";
+      document.getElementById("personalPhone").value = staff.phone || "";
+    } else {
+      document.getElementById("personalRole").value = "";
+      document.getElementById("personalPhone").value = "";
+    }
+  });
+
+  // 개인설정 저장
+  document.getElementById("personalForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const staffId = document.getElementById("personalNameSelect").value;
+    const staff = state.staff.find((s) => s.id === staffId);
+    if (!staff) {
+      showToast("전체설정에 등록된 담당자를 선택해 주세요.", "warn");
+      return;
+    }
+    state.personal = {
+      staffId: staff.id,
+      name: staff.name,
+      role: staff.role || "",
+      phone: staff.phone || "",
+      startView: document.getElementById("personalStartView").value
+    };
+    safeStorageSet(STORAGE_KEYS.PERSONAL, state.personal);
+    syncPushTokenMetadata();
+    renderHeaderAndNav();
+    showToast("개인설정이 이 기기에 저장되었습니다.", "success");
+  });
+
+  // 전체설정 / 전체화면 해제 비밀번호 확인
+  document.getElementById("passwordForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = document.getElementById("adminPasswordInput").value;
+    if (input === ADMIN_PASSWORD) {
+      const action = state.pendingPasswordAction;
+      state.pendingPasswordAction = null;
+      closeModal("passwordModal");
+      if (action === "exitFullscreen") {
+        setKioskFullscreen(false);
+      } else {
+        state.adminUnlocked = true;
+        switchView("admin");
+      }
+    } else {
+      document.getElementById("passwordErrorMsg").classList.remove("hidden");
+    }
+  });
+
+  // 전체설정 버튼 개수 변경 시 즉시 폼 재렌더
+  document.getElementById("cfgButtonCount").addEventListener("change", (e) => {
+    state.settings.buttonCount = Math.max(1, Math.min(12, Number(e.target.value) || 4));
+    renderAdminView();
+  });
+
+  // 전체설정 저장
+  document.getElementById("saveAdminSettingsBtn").addEventListener("click", async () => {
+    const count = Math.max(1, Math.min(12, Number(document.getElementById("cfgButtonCount").value) || 4));
+    const buttons = [];
+    document.querySelectorAll("#adminButtonList .admin-item-row").forEach((row, idx) => {
+      const prev = state.settings.buttons[idx] || { id: `btn_${Date.now()}_${idx}` };
+      buttons.push({
+        id: prev.id,
+        label: row.querySelector(".cfg-btn-label").value.trim() || `버튼 ${idx + 1}`,
+        groupId: row.querySelector(".cfg-btn-group").value,
+        bg: row.querySelector(".cfg-btn-bg").value,
+        color: row.querySelector(".cfg-btn-color").value
+      });
+    });
+
+    const newSettings = {
+      dashboardTitle: document.getElementById("cfgDashboardTitle").value.trim() || "실시간 현황판",
+      promptTitle: document.getElementById("cfgPromptTitle").value.trim() || "수령하실 자재 구분을 선택하세요",
+      promptSubtitle: document.getElementById("cfgPromptSubtitle").value.trim() || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
+      quantityOptions: document.getElementById("cfgQuantityOptions").value
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      waitingLabel: document.getElementById("cfgWaitingLabel").value.trim() || "대기중",
+      activeLabel: document.getElementById("cfgActiveLabel").value.trim() || "접수중",
+      buttonCount: count,
+      gridCols: Number(document.getElementById("cfgGridCols").value) || 2,
+      buttonSize: document.getElementById("cfgButtonSize").value,
+      buttonShape: document.getElementById("cfgButtonShape").value,
+      defaultBg: document.getElementById("cfgDefaultBg").value,
+      defaultText: document.getElementById("cfgDefaultText").value,
+      buttons
+    };
+
+    await saveSettingsToStore(newSettings);
+    showToast("버튼 및 대시보드 설정이 저장되었습니다.", "success");
+  });
+
+  // 그룹 추가
+  document.getElementById("addGroupForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("newGroupName").value.trim();
+    if (!name) return;
+    await saveGroupToStore({ id: `grp_${Date.now()}`, name, staffIds: [] });
+    document.getElementById("newGroupName").value = "";
+    renderAdminView();
+    showToast(`'${name}' 그룹이 추가되었습니다.`, "success");
+  });
+
+  // 그룹 수정/삭제/담당자 배정
+  document.getElementById("adminGroupList").addEventListener("click", async (e) => {
+    const saveBtn = e.target.closest("[data-save-group]");
+    if (saveBtn) {
+      const gid = saveBtn.dataset.saveGroup;
+      const input = document.querySelector(`[data-rename-group="${gid}"]`);
+      const grp = state.groups.find((g) => g.id === gid);
+      if (grp && input.value.trim()) {
+        await saveGroupToStore({ ...grp, name: input.value.trim() });
+        showToast("그룹명이 변경되었습니다.", "success");
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest("[data-delete-group]");
+    if (delBtn) {
+      await deleteGroupFromStore(delBtn.dataset.deleteGroup);
+      renderAdminView();
+    }
+  });
+
+  document.getElementById("adminGroupList").addEventListener("change", async (e) => {
+    const chk = e.target.closest("[data-assign-group]");
+    if (!chk) return;
+    const gid = chk.dataset.assignGroup;
+    const sid = chk.dataset.assignStaff;
+    const grp = state.groups.find((g) => g.id === gid);
+    if (!grp) return;
+    const set = new Set(grp.staffIds || []);
+    if (chk.checked) set.add(sid);
+    else set.delete(sid);
+    await saveGroupToStore({ ...grp, staffIds: [...set] });
+  });
+
+  // 담당자 추가/삭제
+  document.getElementById("addStaffForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("newStaffName").value.trim();
+    if (!name) return;
+    await saveStaffToStore({
+      id: `stf_${Date.now()}`,
+      name,
+      role: document.getElementById("newStaffRole").value.trim(),
+      phone: document.getElementById("newStaffPhone").value.trim()
+    });
+    e.target.reset();
+    renderAdminView();
+    showToast(`담당자 '${name}' 님이 추가되었습니다.`, "success");
+  });
+
+  document.getElementById("adminStaffList").addEventListener("click", async (e) => {
+    const delBtn = e.target.closest("[data-delete-staff]");
+    if (delBtn) {
+      await deleteStaffFromStore(delBtn.dataset.deleteStaff);
+      renderAdminView();
+    }
+  });
+}
+
+/* ============================================================================
+ * 초기화
+ * ============================================================================ */
+async function bootstrap() {
+  const savedPersonal = safeStorageGet(STORAGE_KEYS.PERSONAL, null);
+  if (savedPersonal) {
+    state.personal = { ...state.personal, ...savedPersonal };
+  }
+  document.getElementById("personalRole").value = state.personal.role || "";
+  document.getElementById("personalPhone").value = state.personal.phone || "";
+  document.getElementById("personalStartView").value = state.personal.startView || "main";
+
+  state.notifyEnabled = Boolean(safeStorageGet(STORAGE_KEYS.NOTIFY, false));
+
+  bindEvents();
+  checkIosInstallBanner();
+  await registerServiceWorkers();
+  await initDataLayer();
+  startTimestampWatcher();
+
+  const initialView = state.personal.startView || "main";
+  if (initialView !== "admin") {
+    switchView(initialView);
+  } else {
+    switchView("main");
+  }
+}
+
+bootstrap();

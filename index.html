@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e3a8a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="자재대기표" />
+  <title>자재수령대기 번호표 키오스크</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 상단 공통 헤더 (한 줄 고정 배치) -->
+    <header class="top-header">
+      <div class="header-left">
+        <div class="brand-badge">자재운영팀</div>
+        <span id="workerBadge" class="pill pill-worker">담당자: 미설정</span>
+      </div>
+
+      <div class="header-right">
+        <button id="pushGuideBtn" class="btn-help-circle" type="button" title="푸시 권한 및 iOS 설치 안내" aria-label="푸시 권한 및 설치 안내">?</button>
+        <label class="notify-switch" title="현재 기기 알림 수신 ON/OFF" aria-label="알림 수신 ON/OFF">
+          <input type="checkbox" id="globalNotifyToggle" />
+          <span class="switch-track">
+            <span class="switch-thumb"></span>
+          </span>
+        </label>
+      </div>
+    </header>
+
+    <!-- iOS 홈 화면 추가 및 권한 안내 배너 (조건부 표시) -->
+    <div id="iosInstallBanner" class="info-banner hidden">
+      <span>📱 iOS(iPhone/iPad)에서는 Safari 하단 <strong>공유(□↑) → 홈 화면에 추가</strong> 후 실행해야 백그라운드 웹 푸시 알림을 받을 수 있습니다.</span>
+      <button id="dismissIosBannerBtn" type="button" class="btn-close-sm">닫기</button>
+    </div>
+
+    <!-- 하단 고정 네비게이션 바 -->
+    <nav class="bottom-nav" aria-label="화면 전환">
+      <button class="nav-tab active" data-view="main" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>메인화면</span>
+      </button>
+      <button class="nav-tab" data-view="group" type="button">
+        <span class="nav-icon-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span id="navWaitingBadge" class="nav-badge hidden">0</span>
+        </span>
+        <span>그룹화면</span>
+      </button>
+      <button class="nav-tab" data-view="personal" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span>개인설정</span>
+      </button>
+      <button class="nav-tab" data-view="admin" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>전체설정</span>
+      </button>
+    </nav>
+
+    <!-- 뷰 컨테이너 -->
+    <main class="view-container">
+      <!-- 1. 메인화면 (방문자/현황판용) -->
+      <section id="view-main" class="view active">
+        <div class="kiosk-layout">
+          <div class="kiosk-buttons-panel card">
+            <div class="panel-header">
+              <div>
+                <h2 id="kioskPromptTitle">수령하실 자재 구분을 선택하세요</h2>
+                <p id="kioskPromptSubtitle" class="muted">버튼을 누르면 대기 번호표가 즉시 발급됩니다.</p>
+              </div>
+              <button id="fullscreenToggleBtn" class="btn-icon-fs" type="button" title="전체화면 전환" aria-label="전체화면 전환">
+                <svg id="fsIconEnter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                <svg id="fsIconExit" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>
+              </button>
+            </div>
+            <div id="kioskButtonGrid" class="kiosk-button-grid"></div>
+          </div>
+
+          <div class="kiosk-dashboard-panel card">
+            <div class="panel-header">
+              <h2 id="dashboardTitle">실시간 현황판</h2>
+              <div class="dashboard-counts">
+                <span class="count-chip waiting">
+                  <span id="labelWaitingCount">대기중</span>
+                  <strong id="waitingCountNum">0명</strong>
+                </span>
+                <span class="count-chip active">
+                  <span id="labelActiveCount">접수중</span>
+                  <strong id="activeCountNum">0명</strong>
+                </span>
+              </div>
+            </div>
+
+            <div class="dashboard-lists">
+              <div class="dash-col">
+                <h3 id="labelWaitingList" class="dash-col-title waiting">대기중 리스트</h3>
+                <ul id="mainWaitingList" class="ticket-mini-list"></ul>
+              </div>
+              <div class="dash-col">
+                <h3 id="labelActiveList" class="dash-col-title active">접수중 리스트</h3>
+                <ul id="mainActiveList" class="ticket-mini-list"></ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 그룹화면 (담당자 응대용) -->
+      <section id="view-group" class="view">
+        <div class="card">
+          <div class="panel-header wrap">
+            <div>
+              <h2>그룹별 대기 현황 및 응대</h2>
+            </div>
+            <div class="group-actions-bar">
+              <label class="inline-field">
+                <span>대상 그룹</span>
+                <select id="groupSelector"></select>
+              </label>
+            </div>
+          </div>
+
+          <div id="groupTabBar" class="group-tabs"></div>
+
+          <div class="group-columns">
+            <div class="group-col">
+              <h3 class="col-heading waiting">대기중 (<span id="groupWaitingCount">0</span>)</h3>
+              <div id="groupWaitingCards" class="ticket-cards"></div>
+            </div>
+            <div class="group-col">
+              <h3 class="col-heading active">접수중 (<span id="groupActiveCount">0</span>)</h3>
+              <div id="groupActiveCards" class="ticket-cards"></div>
+            </div>
+          </div>
+
+          <p class="muted group-bottom-notice">대기중 5분 경과 시 지연 알림이 울리며, 응대 시 5분 후 또는 다음 응대 시 자동 완료됩니다.</p>
+
+          <details class="history-details">
+            <summary>최근 완료 / 취소 내역 보기 (<span id="groupHistoryCount">0</span>)</summary>
+            <div id="groupHistoryCards" class="ticket-cards compact"></div>
+          </details>
+        </div>
+      </section>
+
+      <!-- 3. 개인설정 -->
+      <section id="view-personal" class="view">
+        <div class="card narrow-card">
+          <h2>개인설정 (기기별 저장)</h2>
+          <p class="muted">응대 시 기록되는 담당자 정보와 앱 실행 시 기본 시작 화면을 설정합니다.</p>
+
+          <form id="personalForm" class="form-stack">
+            <label class="form-field">
+              <span>담당자 이름 선택 <strong class="req">*</strong></span>
+              <select id="personalNameSelect" required>
+                <option value="">전체설정에 등록된 담당자를 선택하세요</option>
+              </select>
+            </label>
+            <label class="form-field">
+              <span>담당자 직책/역할 (자동 입력)</span>
+              <input type="text" id="personalRole" placeholder="이름 선택 시 자동 입력됩니다" readonly />
+            </label>
+            <label class="form-field">
+              <span>연락처 (자동 입력)</span>
+              <input type="tel" id="personalPhone" placeholder="이름 선택 시 자동 입력됩니다" readonly />
+            </label>
+            <label class="form-field">
+              <span>앱 실행 시 기본 시작 화면</span>
+              <select id="personalStartView">
+                <option value="main">메인화면 (방문자/현황판)</option>
+                <option value="group">그룹화면 (담당자 응대)</option>
+                <option value="personal">개인설정</option>
+                <option value="admin">전체설정</option>
+              </select>
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">개인설정 저장</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- 4. 전체설정 (비밀번호 보호) -->
+      <section id="view-admin" class="view">
+        <div class="admin-grid">
+          <!-- 버튼 및 대시보드 설정 -->
+          <div class="card">
+            <div class="panel-header">
+              <h2>버튼 배치 및 대시보드 설정</h2>
+              <button type="button" id="saveAdminSettingsBtn" class="btn-primary">설정 저장 (동기화)</button>
+            </div>
+
+            <div class="form-grid-2">
+              <label class="form-field">
+                <span>대시보드 제목</span>
+                <input type="text" id="cfgDashboardTitle" />
+              </label>
+              <label class="form-field">
+                <span>메인 안내 제목</span>
+                <input type="text" id="cfgPromptTitle" />
+              </label>
+              <label class="form-field">
+                <span>메인 보조 안내 문구</span>
+                <input type="text" id="cfgPromptSubtitle" />
+              </label>
+              <label class="form-field" style="grid-column: 1 / -1;">
+                <span>출고 요청 수량 버튼 텍스트 (쉼표로 구분)</span>
+                <input type="text" id="cfgQuantityOptions" placeholder="예: 1개, 2개, 3개, 5개, 10개 이상" />
+              </label>
+              <label class="form-field">
+                <span>대기중 라벨</span>
+                <input type="text" id="cfgWaitingLabel" />
+              </label>
+              <label class="form-field">
+                <span>접수중 라벨</span>
+                <input type="text" id="cfgActiveLabel" />
+              </label>
+            </div>
+
+            <hr class="divider" />
+            <h3>요청 버튼 규칙 옵션</h3>
+            <div class="form-grid-3">
+              <label class="form-field">
+                <span>버튼 개수 (1~12)</span>
+                <input type="number" id="cfgButtonCount" min="1" max="12" />
+              </label>
+              <label class="form-field">
+                <span>배치 열 규칙</span>
+                <select id="cfgGridCols">
+                  <option value="1">1열</option>
+                  <option value="2">2열</option>
+                  <option value="3">3열</option>
+                  <option value="4">4열</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>버튼 크기</span>
+                <select id="cfgButtonSize">
+                  <option value="sm">소 (Small)</option>
+                  <option value="md">중 (Medium)</option>
+                  <option value="lg">대 (Large)</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>버튼 모양</span>
+                <select id="cfgButtonShape">
+                  <option value="square">사각 (Square)</option>
+                  <option value="rounded">둥근모서리 (Rounded)</option>
+                  <option value="pill">알약 (Pill)</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>기본 배경색</span>
+                <input type="color" id="cfgDefaultBg" />
+              </label>
+              <label class="form-field">
+                <span>기본 글자색</span>
+                <input type="color" id="cfgDefaultText" />
+              </label>
+            </div>
+
+            <h3 class="mt-16">개별 버튼 구성</h3>
+            <div id="adminButtonList" class="admin-button-list"></div>
+          </div>
+
+          <!-- 그룹 관리 & 담당자 배정 -->
+          <div class="card">
+            <h2>그룹 관리 및 담당자 배정</h2>
+            <form id="addGroupForm" class="inline-add-form">
+              <input type="text" id="newGroupName" placeholder="새 그룹명 (예: 전기자재팀)" required />
+              <button type="submit" class="btn-primary">그룹 추가</button>
+            </form>
+            <div id="adminGroupList" class="admin-group-list"></div>
+
+            <hr class="divider" />
+            <h3>등록된 담당자 목록</h3>
+            <form id="addStaffForm" class="inline-add-form">
+              <input type="text" id="newStaffName" placeholder="이름" required />
+              <input type="text" id="newStaffRole" placeholder="역할" />
+              <input type="tel" id="newStaffPhone" placeholder="연락처" />
+              <button type="submit" class="btn-secondary">인원 추가</button>
+            </form>
+            <div id="adminStaffList" class="admin-staff-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 요청 입력 모달 (방문자 수량 + 핸드폰 번호) -->
+  <div id="requestModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="requestModalTitle">자재 수령 요청</h3>
+        <button type="button" class="btn-close-sm" data-close-modal="requestModal">✕</button>
+      </div>
+      <form id="requestForm" class="form-stack">
+        <input type="hidden" id="reqButtonId" />
+        <div class="selected-btn-summary">
+          선택 항목: <strong id="reqButtonName">-</strong> (<span id="reqGroupName">-</span>)
+        </div>
+        <div class="form-field">
+          <span>출고 요청 자재 수량 <strong class="req">*</strong></span>
+          <input type="hidden" id="reqQuantity" value="" />
+          <div id="reqQuantityButtons" class="qty-btn-grid"></div>
+        </div>
+        <div class="form-field">
+          <span>방문자 핸드폰 번호 (선택)</span>
+          <input type="tel" id="reqPhone" inputmode="none" readonly placeholder="아래 숫자 버튼으로 입력하세요" />
+          <small class="field-hint">전화번호 입력시 빠른 출고가 가능합니다</small>
+          <div id="phoneTenkey" class="tenkey-grid" aria-label="전화번호 숫자 키패드">
+            <button type="button" class="tenkey-btn" data-key="1">1</button>
+            <button type="button" class="tenkey-btn" data-key="2">2</button>
+            <button type="button" class="tenkey-btn" data-key="3">3</button>
+            <button type="button" class="tenkey-btn" data-key="4">4</button>
+            <button type="button" class="tenkey-btn" data-key="5">5</button>
+            <button type="button" class="tenkey-btn" data-key="6">6</button>
+            <button type="button" class="tenkey-btn" data-key="7">7</button>
+            <button type="button" class="tenkey-btn" data-key="8">8</button>
+            <button type="button" class="tenkey-btn" data-key="9">9</button>
+            <button type="button" class="tenkey-btn tenkey-fn" data-key="clear">초기화</button>
+            <button type="button" class="tenkey-btn" data-key="0">0</button>
+            <button type="button" class="tenkey-btn tenkey-fn" data-key="back">←</button>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" data-close-modal="requestModal">취소</button>
+          <button type="submit" class="btn-primary">번호표 발급</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 접수번호 발급 완료 모달 -->
+  <div id="ticketIssuedModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card center-card">
+      <div class="issued-badge">접수 완료</div>
+      <div id="issuedNumberDisplay" class="issued-number">A-001</div>
+      <p id="issuedDetailText" class="muted"></p>
+      <button type="button" class="btn-primary full-width" data-close-modal="ticketIssuedModal">확인</button>
+    </div>
+  </div>
+
+  <!-- 전체설정 비밀번호 모달 -->
+  <div id="passwordModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>전체설정 비밀번호 확인</h3>
+        <button type="button" class="btn-close-sm" data-close-modal="passwordModal">✕</button>
+      </div>
+      <form id="passwordForm" class="form-stack">
+        <label class="form-field">
+          <span>관리자 비밀번호</span>
+          <input type="password" id="adminPasswordInput" placeholder="비밀번호를 입력하세요" required />
+        </label>
+        <p id="passwordErrorMsg" class="error-text hidden">비밀번호가 일치하지 않습니다.</p>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" data-close-modal="passwordModal">취소</button>
+          <button type="submit" class="btn-primary">확인</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 푸시 알림 및 iOS PWA 안내 모달 -->
+  <div id="pushGuideModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>웹 푸시 알림 및 홈 화면 추가 안내</h3>
+        <button type="button" class="btn-close-sm" data-close-modal="pushGuideModal">✕</button>
+      </div>
+      <div class="guide-content">
+        <p><strong>현재 알림 권한 상태:</strong> <span id="permissionStateLabel">-</span></p>
+        <p><strong>FCM 토큰 상태:</strong> <span id="fcmTokenStateLabel">-</span></p>
+        <div class="guide-box">
+          <h4>1. Android / 데스크톱 (Chrome, Edge)</h4>
+          <p>상단 <strong>알림 ON/OFF</strong> 스위치를 켜고 브라우저 알림 권한을 허용하면 앱이 백그라운드이거나 닫혀 있어도 푸시 알림이 수신됩니다.</p>
+          <h4>2. iOS (iPhone / iPad Safari)</h4>
+          <p>iOS 16.4 이상에서는 반드시 Safari 하단 <strong>공유 버튼(□↑) → 홈 화면에 추가</strong>로 설치한 뒤, 홈 화면 아이콘으로 실행해야 웹 푸시 알림이 동작합니다.</p>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="requestPermissionBtn" class="btn-primary">알림 권한 요청</button>
+          <button type="button" class="btn-secondary" data-close-modal="pushGuideModal">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 토스트 컨테이너 -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
