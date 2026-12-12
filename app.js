@@ -46,12 +46,24 @@ const STORAGE_KEYS = {
   PERSONAL: "kiosk_personal_v1",
   NOTIFY: "kiosk_notify_on_v1",
   DEMO_STATE: "kiosk_demo_state_v1",
-  IOS_BANNER_DISMISSED: "kiosk_ios_banner_dismissed_v1"
+  IOS_BANNER_DISMISSED: "kiosk_ios_banner_dismissed_v1",
+  DEVICE_ID: "kiosk_device_id_v1"
 };
 
 /* ============================================================================
  * 앱 상태
  * ============================================================================ */
+function getOrCreateDeviceId() {
+  let id = safeStorageGet(STORAGE_KEYS.DEVICE_ID, null);
+  if (!id) {
+    id = `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    safeStorageSet(STORAGE_KEYS.DEVICE_ID, id);
+  }
+  return id;
+}
+
+const MY_DEVICE_ID = getOrCreateDeviceId();
+
 const state = {
   isFirebase: Boolean(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY"),
   currentView: "main",
@@ -653,26 +665,50 @@ function renderAll() {
 
 function renderPersonalView() {
   const sel = document.getElementById("personalNameSelect");
+  const lockNotice = document.getElementById("personalLockNotice");
   if (!sel) return;
-  const currentName = state.personal.name || "";
+
+  // 현재 기기에 이미 점유된 담당자가 있는지 확인 (서버 기준 + 로컬 저장 기준)
+  const myClaimedStaff = state.staff.find((s) => s.claimedByDeviceId === MY_DEVICE_ID);
+  if (myClaimedStaff) {
+    state.personal.staffId = myClaimedStaff.id;
+    state.personal.name = myClaimedStaff.name;
+    state.personal.role = myClaimedStaff.role || "";
+    state.personal.phone = myClaimedStaff.phone || "";
+    state.personal.locked = true;
+    safeStorageSet(STORAGE_KEYS.PERSONAL, state.personal);
+  } else if (state.personal.locked && state.personal.staffId) {
+    // 관리자가 잠금을 해제했는지 확인
+    const stillExists = state.staff.find((s) => s.id === state.personal.staffId);
+    if (stillExists && !stillExists.claimedByDeviceId) {
+      state.personal.locked = false;
+      state.personal.staffId = "";
+      state.personal.name = "";
+      state.personal.role = "";
+      state.personal.phone = "";
+      safeStorageSet(STORAGE_KEYS.PERSONAL, state.personal);
+    }
+  }
+
+  const currentId = state.personal.staffId || "";
   sel.innerHTML = [
     `<option value="">전체설정에 등록된 담당자를 선택하세요</option>`,
-    ...state.staff.map(
-      (s) =>
-        `<option value="${escapeHtml(s.id)}" ${s.name === currentName || s.id === state.personal.staffId ? "selected" : ""}>${escapeHtml(s.name)}</option>`
-    )
+    ...state.staff.map((s) => {
+      const claimedByOther = s.claimedByDeviceId && s.claimedByDeviceId !== MY_DEVICE_ID;
+      const isSelected = s.id === currentId || (!currentId && s.name === state.personal.name);
+      const label = claimedByOther ? `${s.name} (다른 기기 사용 중)` : s.name;
+      return `<option value="${escapeHtml(s.id)}" ${isSelected ? "selected" : ""} ${claimedByOther ? "disabled" : ""}>${escapeHtml(label)}</option>`;
+    })
   ].join("");
 
-  const matched = state.staff.find(
-    (s) => s.id === sel.value || (currentName && s.name === currentName)
-  );
+  const isLocked = Boolean(myClaimedStaff || state.personal.locked);
+  sel.disabled = isLocked;
+  if (lockNotice) lockNotice.classList.toggle("hidden", !isLocked);
+
+  const matched = state.staff.find((s) => s.id === sel.value);
   if (matched) {
-    state.personal.staffId = matched.id;
-    state.personal.name = matched.name;
-    state.personal.role = matched.role || "";
-    state.personal.phone = matched.phone || "";
-    document.getElementById("personalRole").value = state.personal.role;
-    document.getElementById("personalPhone").value = state.personal.phone;
+    document.getElementById("personalRole").value = matched.role || "";
+    document.getElementById("personalPhone").value = matched.phone || "";
   } else {
     document.getElementById("personalRole").value = "";
     document.getElementById("personalPhone").value = "";
@@ -992,8 +1028,14 @@ function renderAdminView() {
           (s) => `
           <div class="admin-item-row">
             <div class="admin-item-inline">
-              <span><strong>${escapeHtml(s.name)}</strong> (${escapeHtml(s.role || "담당자")} · ${escapeHtml(s.phone || "-")})</span>
-              <button type="button" class="btn-danger" data-delete-staff="${escapeHtml(s.id)}">삭제</button>
+              <span>
+                <strong>${escapeHtml(s.name)}</strong> (${escapeHtml(s.role || "담당자")} · ${escapeHtml(s.phone || "-")})
+                ${s.claimedByDeviceId ? `<span class="pill pill-live" style="margin-left:6px;">기기 등록됨</span>` : `<span class="pill" style="margin-left:6px;">미등록</span>`}
+              </span>
+              <div style="display:flex;gap:6px;">
+                ${s.claimedByDeviceId ? `<button type="button" class="btn-secondary" data-unlock-staff="${escapeHtml(s.id)}">기기 잠금 해제</button>` : ""}
+                <button type="button" class="btn-danger" data-delete-staff="${escapeHtml(s.id)}">삭제</button>
+              </div>
             </div>
           </div>
         `
@@ -1295,26 +1337,67 @@ function bindEvents() {
     }
   });
 
-  // 개인설정 저장
-  document.getElementById("personalForm").addEventListener("submit", (e) => {
+  // 개인설정 저장 (1인 1기기 선점 잠금)
+  document.getElementById("personalForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const startView = document.getElementById("personalStartView").value;
+
+    // 이미 기기 등록 잠금된 경우 시작 화면 설정만 업데이트
+    if (state.personal.locked && state.personal.staffId) {
+      state.personal.startView = startView;
+      safeStorageSet(STORAGE_KEYS.PERSONAL, state.personal);
+      showToast("기본 시작 화면이 저장되었습니다.", "success");
+      return;
+    }
+
     const staffId = document.getElementById("personalNameSelect").value;
     const staff = state.staff.find((s) => s.id === staffId);
     if (!staff) {
       showToast("전체설정에 등록된 담당자를 선택해 주세요.", "warn");
       return;
     }
+
+    if (state.isFirebase && fb) {
+      try {
+        await fb.runTransaction(fb.db, async (tx) => {
+          const ref = fb.doc(fb.db, COLLECTIONS.STAFF, staff.id);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error("등록되지 않은 담당자입니다.");
+          const data = snap.data();
+          if (data.claimedByDeviceId && data.claimedByDeviceId !== MY_DEVICE_ID) {
+            throw new Error("이미 다른 기기에서 사용 중인 담당자입니다.");
+          }
+          tx.update(ref, {
+            claimedByDeviceId: MY_DEVICE_ID,
+            claimedAt: Date.now()
+          });
+        });
+      } catch (err) {
+        showToast(err.message || "담당자 기기 등록에 실패했습니다.", "danger");
+        return;
+      }
+    } else {
+      if (staff.claimedByDeviceId && staff.claimedByDeviceId !== MY_DEVICE_ID) {
+        showToast("이미 다른 기기에서 사용 중인 담당자입니다.", "danger");
+        return;
+      }
+      staff.claimedByDeviceId = MY_DEVICE_ID;
+      staff.claimedAt = Date.now();
+      persistDemoState();
+    }
+
     state.personal = {
       staffId: staff.id,
       name: staff.name,
       role: staff.role || "",
       phone: staff.phone || "",
-      startView: document.getElementById("personalStartView").value
+      startView,
+      locked: true
     };
     safeStorageSet(STORAGE_KEYS.PERSONAL, state.personal);
     syncPushTokenMetadata();
-    renderHeaderAndNav();
-    showToast("개인설정이 이 기기에 저장되었습니다.", "success");
+    renderAll();
+    showToast(`${staff.name} 님이 이 기기에 등록되었습니다. (변경 불가)`, "success");
   });
 
   // 전체설정 / 전체화면 해제 비밀번호 확인
@@ -1517,6 +1600,17 @@ function bindEvents() {
   });
 
   document.getElementById("adminStaffList").addEventListener("click", async (e) => {
+    const unlockBtn = e.target.closest("[data-unlock-staff]");
+    if (unlockBtn) {
+      const sid = unlockBtn.dataset.unlockStaff;
+      const target = state.staff.find((s) => s.id === sid);
+      if (target) {
+        await saveStaffToStore({ ...target, claimedByDeviceId: "", claimedAt: null });
+        showToast(`${target.name} 님의 기기 잠금이 해제되었습니다.`, "info");
+      }
+      return;
+    }
+
     const delBtn = e.target.closest("[data-delete-staff]");
     if (delBtn) {
       await deleteStaffFromStore(delBtn.dataset.deleteStaff);

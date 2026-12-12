@@ -150,6 +150,7 @@
         <div class="card narrow-card">
           <h2>개인설정 (기기별 저장)</h2>
           <p class="muted">응대 시 기록되는 담당자 정보와 앱 실행 시 기본 시작 화면을 설정합니다.</p>
+          <p id="personalLockNotice" class="field-hint hidden" style="color:#b91c1c;font-weight:700;margin-bottom:8px;">🔒 이 기기는 담당자 등록이 완료되어 이름을 변경할 수 없습니다. (변경 필요 시 관리자 전체설정에서 기기 잠금 해제)</p>
 
           <form id="personalForm" class="form-stack">
             <label class="form-field">
@@ -327,7 +328,7 @@
         <div class="form-field">
           <span>방문자 핸드폰 번호 <strong class="req">*</strong></span>
           <input type="tel" id="reqPhone" inputmode="none" readonly placeholder="아래 숫자 버튼으로 입력하세요" />
-          <small class="field-hint">전화번호 정보는 3일내 삭제되며 저장되지않습니다.</small>
+          <small class="field-hint">전화번호 입력시 빠른 출고가 가능합니다</small>
           <div id="phoneTenkey" class="tenkey-grid" aria-label="전화번호 숫자 키패드">
             <button type="button" class="tenkey-btn" data-key="1">1</button>
             <button type="button" class="tenkey-btn" data-key="2">2</button>
