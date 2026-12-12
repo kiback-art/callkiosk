@@ -529,12 +529,16 @@ function refreshLiveTimersOnly() {
 /* ============================================================================
  * PWA Service Worker & FCM 웹 푸시
  * ============================================================================ */
+let fcmSwRegistration = null;
+
 async function registerServiceWorkers() {
   if (!("serviceWorker" in navigator)) return;
   try {
     await navigator.serviceWorker.register("./service-worker.js");
     if (state.isFirebase) {
-      await navigator.serviceWorker.register("./firebase-messaging-sw.js");
+      fcmSwRegistration = await navigator.serviceWorker.register("./firebase-messaging-sw.js", {
+        scope: "./fcm-scope/"
+      });
     }
   } catch (err) {
     console.warn("Service Worker 등록 생략/실패:", err);
@@ -578,10 +582,14 @@ async function enableWebPush() {
   if (state.isFirebase && fb && FCM_VAPID_KEY && FCM_VAPID_KEY !== "YOUR_VAPID_KEY") {
     try {
       const messaging = fb.getMessaging(fb.app);
-      const swReg = await navigator.serviceWorker.getRegistration("./firebase-messaging-sw.js");
+      if (!fcmSwRegistration) {
+        fcmSwRegistration = await navigator.serviceWorker.register("./firebase-messaging-sw.js", {
+          scope: "./fcm-scope/"
+        });
+      }
       const token = await fb.getToken(messaging, {
         vapidKey: FCM_VAPID_KEY,
-        serviceWorkerRegistration: swReg
+        serviceWorkerRegistration: fcmSwRegistration
       });
       if (token) {
         state.fcmToken = token;
