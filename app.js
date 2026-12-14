@@ -244,16 +244,7 @@ async function initDataLayer() {
         import("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js")
       ]);
       const app = appMod.initializeApp(FIREBASE_CONFIG);
-      let db;
-      try {
-        db = fsMod.initializeFirestore(app, {
-          localCache: fsMod.persistentLocalCache({
-            tabManager: fsMod.persistentMultipleTabManager()
-          })
-        });
-      } catch {
-        db = fsMod.getFirestore(app);
-      }
+      const db = fsMod.getFirestore(app);
       fb = { ...fsMod, ...msgMod, app, db };
 
       subscribeFirebaseRealtime();
