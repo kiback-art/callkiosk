@@ -57,7 +57,8 @@ const STORAGE_KEYS = {
   NOTIFY: "kiosk_notify_on_v1",
   DEMO_STATE: "kiosk_demo_state_v1",
   IOS_BANNER_DISMISSED: "kiosk_ios_banner_dismissed_v1",
-  DEVICE_ID: "kiosk_device_id_v1"
+  DEVICE_ID: "kiosk_device_id_v1",
+  PUSH_SYNC_SIG: "kiosk_push_sync_sig_v1"
 };
 
 /* ============================================================================
@@ -244,7 +245,6 @@ async function initDataLayer() {
       const db = fsMod.getFirestore(app);
       fb = { ...fsMod, ...msgMod, app, db };
 
-      await seedFirebaseIfEmpty();
       subscribeFirebaseRealtime();
       return;
     } catch (err) {
@@ -257,37 +257,25 @@ async function initDataLayer() {
   initDemoMode();
 }
 
-async function seedFirebaseIfEmpty() {
-  const settingsRef = fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config");
-  const settingsSnap = await fb.getDoc(settingsRef);
-  if (!settingsSnap.exists()) {
-    await fb.setDoc(settingsRef, DEFAULT_SETTINGS);
-  }
-
-  const grpSnap = await fb.getDocs(fb.collection(fb.db, COLLECTIONS.GROUPS));
-  if (grpSnap.empty) {
-    for (const g of DEFAULT_GROUPS) {
-      await fb.setDoc(fb.doc(fb.db, COLLECTIONS.GROUPS, g.id), g);
-    }
-  }
-
-  const stfSnap = await fb.getDocs(fb.collection(fb.db, COLLECTIONS.STAFF));
-  if (stfSnap.empty) {
-    for (const s of DEFAULT_STAFF) {
-      await fb.setDoc(fb.doc(fb.db, COLLECTIONS.STAFF, s.id), s);
-    }
-  }
-}
+let seededCheckDone = { settings: false, groups: false, staff: false };
 
 function subscribeFirebaseRealtime() {
   fb.onSnapshot(fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config"), (snap) => {
     if (snap.exists()) {
       state.settings = { ...DEFAULT_SETTINGS, ...snap.data() };
       renderAll();
+    } else if (!seededCheckDone.settings) {
+      seededCheckDone.settings = true;
+      fb.setDoc(fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config"), DEFAULT_SETTINGS).catch(() => {});
     }
   });
 
   fb.onSnapshot(fb.collection(fb.db, COLLECTIONS.GROUPS), (snap) => {
+    if (snap.empty && !seededCheckDone.groups) {
+      seededCheckDone.groups = true;
+      DEFAULT_GROUPS.forEach((g) => fb.setDoc(fb.doc(fb.db, COLLECTIONS.GROUPS, g.id), g).catch(() => {}));
+      return;
+    }
     state.groups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     if (state.selectedGroupId !== "all" && !state.groups.some((g) => g.id === state.selectedGroupId)) {
       state.selectedGroupId = "all";
@@ -296,14 +284,19 @@ function subscribeFirebaseRealtime() {
   });
 
   fb.onSnapshot(fb.collection(fb.db, COLLECTIONS.STAFF), (snap) => {
+    if (snap.empty && !seededCheckDone.staff) {
+      seededCheckDone.staff = true;
+      DEFAULT_STAFF.forEach((s) => fb.setDoc(fb.doc(fb.db, COLLECTIONS.STAFF, s.id), s).catch(() => {}));
+      return;
+    }
     state.staff = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderAll();
   });
 
-  const threeDaysAgo = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
   const q = fb.query(
     fb.collection(fb.db, COLLECTIONS.TICKETS),
-    fb.where("createdAt", ">=", threeDaysAgo),
+    fb.where("createdAt", ">=", oneDayAgo),
     fb.orderBy("createdAt", "desc")
   );
   fb.onSnapshot(q, (snap) => {
@@ -748,15 +741,24 @@ async function registerServiceWorkers() {
 
 async function syncPushTokenMetadata() {
   if (!state.isFirebase || !fb || !state.fcmToken) return;
+  const assignedGroupIds = getAssignedGroupIdsForCurrentWorker();
+  const sig = JSON.stringify({
+    token: state.fcmToken,
+    staffId: state.personal.staffId || "",
+    workerName: state.personal.name || "미설정",
+    groups: assignedGroupIds.slice().sort()
+  });
+  if (safeStorageGet(STORAGE_KEYS.PUSH_SYNC_SIG, "") === sig) return;
   try {
     await fb.setDoc(fb.doc(fb.db, COLLECTIONS.PUSH_TOKENS, state.fcmToken), {
       token: state.fcmToken,
       staffId: state.personal.staffId || "",
       workerName: state.personal.name || "미설정",
-      assignedGroupIds: getAssignedGroupIdsForCurrentWorker(),
+      assignedGroupIds,
       updatedAt: Date.now(),
       userAgent: navigator.userAgent.slice(0, 120)
     });
+    safeStorageSet(STORAGE_KEYS.PUSH_SYNC_SIG, sig);
   } catch (err) {
     console.warn("FCM 토큰 메타데이터 동기화 실패:", err);
   }
