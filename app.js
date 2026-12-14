@@ -94,7 +94,9 @@ const state = {
   groups: [],
   staff: [],
   settings: structuredClone(DEFAULT_SETTINGS),
-  tickets: []
+  tickets: [],
+  historyTickets: [],
+  historyLoaded: false
 };
 
 const delayedAlertedIds = new Set();
@@ -242,7 +244,16 @@ async function initDataLayer() {
         import("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js")
       ]);
       const app = appMod.initializeApp(FIREBASE_CONFIG);
-      const db = fsMod.getFirestore(app);
+      let db;
+      try {
+        db = fsMod.initializeFirestore(app, {
+          localCache: fsMod.persistentLocalCache({
+            tabManager: fsMod.persistentMultipleTabManager()
+          })
+        });
+      } catch {
+        db = fsMod.getFirestore(app);
+      }
       fb = { ...fsMod, ...msgMod, app, db };
 
       subscribeFirebaseRealtime();
@@ -293,11 +304,9 @@ function subscribeFirebaseRealtime() {
     renderAll();
   });
 
-  const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
   const q = fb.query(
     fb.collection(fb.db, COLLECTIONS.TICKETS),
-    fb.where("createdAt", ">=", oneDayAgo),
-    fb.orderBy("createdAt", "desc")
+    fb.where("status", "in", ["대기중", "접수중"])
   );
   fb.onSnapshot(q, (snap) => {
     const nextTickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -410,13 +419,28 @@ function generateNextTicketNumber() {
   return `A-${String(todayCount + 1).padStart(3, "0")}`;
 }
 
+async function allocateFirebaseTicketNumber() {
+  const todayStr = toLocalDateStr();
+  const counterRef = fb.doc(fb.db, COLLECTIONS.SETTINGS, "daily_counter");
+  const nextSeq = await fb.runTransaction(fb.db, async (tx) => {
+    const snap = await tx.get(counterRef);
+    const data = snap.exists() ? snap.data() : null;
+    const seq = data && data.date === todayStr ? (Number(data.seq) || 0) + 1 : 1;
+    tx.set(counterRef, { date: todayStr, seq });
+    return seq;
+  });
+  return `A-${String(nextSeq).padStart(3, "0")}`;
+}
+
 async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
   const btn = state.settings.buttons.find((b) => b.id === buttonId);
   if (!btn) return null;
 
   const targetGroupId = isUrgent ? (btn.urgentGroupId || btn.groupId) : btn.groupId;
   const ticketId = `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const ticketNumber = generateNextTicketNumber();
+  const ticketNumber = (state.isFirebase && fb)
+    ? await allocateFirebaseTicketNumber()
+    : generateNextTicketNumber();
   const ticket = {
     id: ticketId,
     ticketNumber,
@@ -1063,7 +1087,20 @@ function renderGroupView() {
   const waiting = groupTickets.filter((t) => t.status === "대기중").sort((a, b) => sortUrgentFirst(a, b, "createdAt"));
   const active = groupTickets.filter((t) => t.status === "접수중").sort((a, b) => sortUrgentFirst(a, b, "acceptedAt"));
   const historyLimit = Math.max(1, Number(state.settings.historyLimit) || 20);
-  const history = groupTickets
+  const mergedHistoryMap = new Map();
+  for (const t of state.historyTickets) {
+    mergedHistoryMap.set(t.id, t);
+  }
+  for (const t of resolvedTickets) {
+    if (t.status === "완료" || t.status === "취소") {
+      mergedHistoryMap.set(t.id, t);
+    }
+  }
+  const mergedHistoryAll = [...mergedHistoryMap.values()];
+  const scopedHistory = state.selectedGroupId === "all"
+    ? mergedHistoryAll
+    : mergedHistoryAll.filter((t) => t.groupId === state.selectedGroupId);
+  const history = scopedHistory
     .filter((t) => t.status === "완료" || t.status === "취소")
     .sort((a, b) => (b.completedAt || b.createdAt) - (a.completedAt || a.createdAt))
     .slice(0, historyLimit);
@@ -1076,7 +1113,8 @@ function renderGroupView() {
 
   document.getElementById("groupWaitingCount").textContent = waiting.length;
   document.getElementById("groupActiveCount").textContent = active.length;
-  document.getElementById("groupHistoryCount").textContent = history.length;
+  document.getElementById("groupHistoryCount").textContent =
+    state.isFirebase && !state.historyLoaded && history.length === 0 ? "조회" : history.length;
 
   document.getElementById("groupWaitingCards").innerHTML = waiting.length
     ? waiting
@@ -1581,6 +1619,30 @@ function bindEvents() {
       document.getElementById("ticketIssuedModal").classList.remove("hidden");
     }
   });
+
+  // 최근 완료/취소 내역 펼칠 때만 1회 조회 (읽기 절약)
+  const historyDetailsEl = document.getElementById("groupHistoryDetails");
+  if (historyDetailsEl) {
+    historyDetailsEl.addEventListener("toggle", async () => {
+      if (!historyDetailsEl.open || !state.isFirebase || !fb) return;
+      try {
+        const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
+        const histLimit = Math.max(40, (Number(state.settings.historyLimit) || 20) * 3);
+        const hq = fb.query(
+          fb.collection(fb.db, COLLECTIONS.TICKETS),
+          fb.where("createdAt", ">=", oneDayAgo),
+          fb.orderBy("createdAt", "desc"),
+          fb.limit(histLimit)
+        );
+        const snap = await fb.getDocs(hq);
+        state.historyTickets = getResolvedTickets(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        state.historyLoaded = true;
+        renderGroupView();
+      } catch (err) {
+        console.warn("최근 완료/취소 내역 조회 실패:", err);
+      }
+    });
+  }
 
   // 그룹 탭 선택
   document.getElementById("groupTabBar").addEventListener("click", (e) => {
