@@ -270,7 +270,7 @@ function subscribeFirebaseRealtime() {
       seededCheckDone.settings = true;
       fb.setDoc(fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config"), DEFAULT_SETTINGS).catch(() => {});
     }
-  });
+  }, (err) => console.warn("설정 구독 오류:", err));
 
   fb.onSnapshot(fb.collection(fb.db, COLLECTIONS.GROUPS), (snap) => {
     if (snap.empty && !seededCheckDone.groups) {
@@ -283,7 +283,7 @@ function subscribeFirebaseRealtime() {
       state.selectedGroupId = "all";
     }
     renderAll();
-  });
+  }, (err) => console.warn("그룹 구독 오류:", err));
 
   fb.onSnapshot(fb.collection(fb.db, COLLECTIONS.STAFF), (snap) => {
     if (snap.empty && !seededCheckDone.staff) {
@@ -293,7 +293,7 @@ function subscribeFirebaseRealtime() {
     }
     state.staff = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderAll();
-  });
+  }, (err) => console.warn("담당자 구독 오류:", err));
 
   const q = fb.query(
     fb.collection(fb.db, COLLECTIONS.TICKETS),
@@ -305,7 +305,7 @@ function subscribeFirebaseRealtime() {
     state.tickets = nextTickets;
     initialSnapshotDone = true;
     renderAll();
-  });
+  }, (err) => console.warn("티켓 구독 오류:", err));
 }
 
 function initDemoMode() {
@@ -1665,7 +1665,7 @@ function bindEvents() {
     document.getElementById("transferModal").classList.remove("hidden");
   }
 
-  document.getElementById("transferForm").addEventListener("submit", async (e) => {
+  document.getElementById("transferForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const tid = document.getElementById("transferTicketId").value;
     const targetBtnId = document.getElementById("transferTargetButton").value;
@@ -1867,7 +1867,7 @@ function bindEvents() {
   });
 
   // 알림 소리 미리듣기
-  document.getElementById("testAlertSoundBtn").addEventListener("click", () => {
+  document.getElementById("testAlertSoundBtn")?.addEventListener("click", () => {
     const soundKind = document.getElementById("cfgAlertSound").value || "chime";
     playAlertTone(false, soundKind);
   });
@@ -2068,10 +2068,11 @@ async function bootstrap() {
   if (savedPersonal) {
     state.personal = { ...state.personal, ...savedPersonal };
   }
-  document.getElementById("personalRole").value = state.personal.role || "";
-  document.getElementById("personalPhone").value = state.personal.phone || "";
-  document.getElementById("personalStartView").value = state.personal.startView || "main";
-  document.getElementById("personalSoundEnabled").value = state.personal.soundEnabled === false ? "off" : "on";
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+  setVal("personalRole", state.personal.role || "");
+  setVal("personalPhone", state.personal.phone || "");
+  setVal("personalStartView", state.personal.startView || "main");
+  setVal("personalSoundEnabled", state.personal.soundEnabled === false ? "off" : "on");
 
   const unlockOnce = () => {
     getAudioContext();
@@ -2084,6 +2085,7 @@ async function bootstrap() {
   state.notifyEnabled = Boolean(safeStorageGet(STORAGE_KEYS.NOTIFY, false));
 
   bindEvents();
+  renderAll();
   checkIosInstallBanner();
   await registerServiceWorkers();
   await initDataLayer();

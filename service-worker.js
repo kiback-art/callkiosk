@@ -1,7 +1,7 @@
 /* ============================================================================
  * PWA Service Worker (오프라인 셸 캐싱 + Web Push 수신)
  * ============================================================================ */
-const CACHE_NAME = "material-kiosk-v1";
+const CACHE_NAME = "material-kiosk-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
