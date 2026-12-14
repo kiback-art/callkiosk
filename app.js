@@ -393,8 +393,8 @@ function handleTicketNotifications(nextTickets) {
         : `${prefix}[${grp?.name || "자재불출"}] ${isTransfer ? "이관" : "신규"} 대기 요청`;
       const body = `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`;
 
-      // FCM 푸시가 등록된 신규 요청은 서버 푸시와 중복 알림이 뜨지 않도록 인앱 소리/토스트만 실행
-      if (!isTransfer && state.isFirebase && state.fcmToken) {
+      // Firebase 모드 신규 요청은 서버(FCM)가 OS 푸시를 보내므로 인앱 소리/토스트만 실행해 중복 알림 차단
+      if (!isTransfer && state.isFirebase) {
         playAlertTone(Boolean(t.isUrgent));
         showToast(`${title}: ${body}`, t.isUrgent ? "danger" : "warn");
       } else {
@@ -2103,6 +2103,9 @@ async function bootstrap() {
   checkIosInstallBanner();
   await registerServiceWorkers();
   await initDataLayer();
+  if (state.notifyEnabled && "Notification" in window && Notification.permission === "granted") {
+    enableWebPush().catch(() => {});
+  }
   startTimestampWatcher();
   startKioskKeepAlive();
 
