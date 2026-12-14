@@ -219,7 +219,7 @@ async function dispatchLocalOrPushNotification(title, body, tag = "kiosk") {
           await reg.showNotification(title, {
             body,
             tag,
-            renotify: true,
+            renotify: tag.startsWith("delay-") || tag.startsWith("tr-"),
             vibrate: [200, 100, 200]
           });
           return;
@@ -393,17 +393,12 @@ function handleTicketNotifications(nextTickets) {
         : `${prefix}[${grp?.name || "자재불출"}] ${isTransfer ? "이관" : "신규"} 대기 요청`;
       const body = `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`;
 
-      // Firebase 모드 신규 요청은 서버(FCM)가 OS 푸시를 보내므로 인앱 소리/토스트만 실행해 중복 알림 차단
-      if (!isTransfer && state.isFirebase) {
-        playAlertTone(Boolean(t.isUrgent));
-        showToast(`${title}: ${body}`, t.isUrgent ? "danger" : "warn");
-      } else {
-        dispatchLocalOrPushNotification(
-          title,
-          body,
-          isTransfer ? `tr-${t.id}-${t.buttonId}` : `new-${t.id}`
-        );
-      }
+      // 서버 FCM과 동일한 tag(`new-${t.id}`)를 사용해 포그라운드에서도 OS 알림 1회만 표시 (중복 시 덮어쓰기)
+      dispatchLocalOrPushNotification(
+        title,
+        body,
+        isTransfer ? `tr-${t.id}-${t.buttonId}` : `new-${t.id}`
+      );
     } else if (state.currentView === "main") {
       playAlertTone(Boolean(t.isUrgent));
     }
