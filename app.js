@@ -388,11 +388,22 @@ function handleTicketNotifications(nextTickets) {
     if (assigned && state.notifyEnabled) {
       const grp = state.groups.find((g) => g.id === t.groupId);
       const prefix = isTransfer ? "[이관] " : "";
-      dispatchLocalOrPushNotification(
-        t.isUrgent ? `${prefix}🚨 [긴급] ${grp?.name || "자재불출"} 대기 요청` : `${prefix}[${grp?.name || "자재불출"}] ${isTransfer ? "이관" : "신규"} 대기 요청`,
-        `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`,
-        `${isTransfer ? "tr" : "new"}-${t.id}-${t.buttonId}`
-      );
+      const title = t.isUrgent
+        ? `${prefix}🚨 [긴급] ${grp?.name || "자재불출"} 대기 요청`
+        : `${prefix}[${grp?.name || "자재불출"}] ${isTransfer ? "이관" : "신규"} 대기 요청`;
+      const body = `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`;
+
+      // FCM 푸시가 등록된 신규 요청은 서버 푸시와 중복 알림이 뜨지 않도록 인앱 소리/토스트만 실행
+      if (!isTransfer && state.isFirebase && state.fcmToken) {
+        playAlertTone(Boolean(t.isUrgent));
+        showToast(`${title}: ${body}`, t.isUrgent ? "danger" : "warn");
+      } else {
+        dispatchLocalOrPushNotification(
+          title,
+          body,
+          isTransfer ? `tr-${t.id}-${t.buttonId}` : `new-${t.id}`
+        );
+      }
     } else if (state.currentView === "main") {
       playAlertTone(Boolean(t.isUrgent));
     }
@@ -813,9 +824,12 @@ async function enableWebPush() {
         state.fcmToken = token;
         await syncPushTokenMetadata();
         fb.onMessage(messaging, (payload) => {
-          const title = payload.notification?.title || payload.data?.title || "자재수령대기 알림";
+          // 앱이 열려 있을 때는 onSnapshot(handleTicketNotifications)이 소리/토스트를 처리하므로 중복 OS 알림 생략
+          const title = payload.notification?.title || payload.data?.title || "";
           const body = payload.notification?.body || payload.data?.body || "";
-          dispatchLocalOrPushNotification(title, body, "fcm-fg");
+          if (!initialSnapshotDone && title) {
+            showToast(`${title}: ${body}`, "warn");
+          }
         });
       }
     } catch (err) {
