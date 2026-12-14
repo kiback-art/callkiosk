@@ -473,18 +473,7 @@ async function respondToTicket(ticketId) {
 
   if (state.isFirebase && fb) {
     try {
-      // 동일 응대자의 기존 접수중 건을 완료로 변경
-      const existingActive = state.tickets.filter(
-        (t) => t.status === "접수중" && t.responderName === responderName && t.id !== ticketId
-      );
-      for (const oldT of existingActive) {
-        await fb.updateDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, oldT.id), {
-          status: "완료",
-          completedAt: now
-        });
-      }
-
-      // 트랜잭션으로 중복 응대 원천 차단
+      // 트랜잭션으로 중복 응대 원천 차단 (기존 접수중 건은 화면/CSV에서 자동 완료 처리되어 DB 쓰기 생략)
       await fb.runTransaction(fb.db, async (tx) => {
         const ref = fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId);
         const snap = await tx.get(ref);
@@ -512,12 +501,6 @@ async function respondToTicket(ticketId) {
     showToast("이미 다른 담당자가 응대 중인 건입니다.", "danger");
     return;
   }
-  state.tickets.forEach((t) => {
-    if (t.status === "접수중" && t.responderName === responderName) {
-      t.status = "완료";
-      t.completedAt = now;
-    }
-  });
   target.status = "접수중";
   target.responderName = responderName;
   target.acceptedAt = now;
@@ -633,28 +616,23 @@ function startTimestampWatcher() {
             );
           }
         }
-      } else if (t.status === "접수중" && t.acceptedAt) {
-        const autoCompleteMs = Math.max(1, Number(state.settings.autoCompleteMinutes) || 5) * 60 * 1000;
-        if (now - t.acceptedAt >= autoCompleteMs) {
-          if (state.isFirebase && fb) {
-            fb.updateDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, t.id), {
-              status: "완료",
-              completedAt: now
-            }).catch(() => {});
-          } else {
-            t.status = "완료";
-            t.completedAt = now;
-            demoChanged = true;
-          }
-        }
       }
     }
 
+    const resolvedActiveKey = getResolvedTickets(state.tickets, now)
+      .filter((t) => t.status === "접수중")
+      .map((t) => t.id)
+      .join(",");
     const pauseState = isKioskPausedNow();
     const pauseKey = `${pauseState.paused}|${pauseState.scheduleLabel}|${pauseState.notice}`;
+    const activeExpiredChanged = lastResolvedActiveKey !== null && lastResolvedActiveKey !== resolvedActiveKey;
+
     if (demoChanged) {
       persistDemoState();
       renderAll();
+    } else if (activeExpiredChanged) {
+      renderMainView();
+      renderGroupView();
     } else {
       if (lastPauseCheckState !== null && lastPauseCheckState !== pauseKey) {
         renderMainView();
@@ -662,6 +640,7 @@ function startTimestampWatcher() {
       refreshLiveTimersOnly();
     }
     lastPauseCheckState = pauseKey;
+    lastResolvedActiveKey = resolvedActiveKey;
   }, 1000);
 }
 
@@ -702,6 +681,43 @@ function isKioskPausedNow() {
 }
 
 let lastPauseCheckState = null;
+let lastResolvedActiveKey = null;
+
+function getResolvedTickets(sourceTickets = state.tickets, now = Date.now()) {
+  const autoCompleteMs = Math.max(1, Number(state.settings.autoCompleteMinutes) || 5) * 60 * 1000;
+  const latestAcceptedByResponder = new Map();
+
+  for (const t of sourceTickets) {
+    if (!t.responderName) continue;
+    if (t.status !== "접수중" && t.status !== "완료" && t.status !== "취소") continue;
+    const acc = t.acceptedAt || t.createdAt;
+    const prev = latestAcceptedByResponder.get(t.responderName);
+    if (!prev || acc > prev.acc) {
+      latestAcceptedByResponder.set(t.responderName, { id: t.id, acc });
+    }
+  }
+
+  return sourceTickets.map((t) => {
+    if (t.status !== "접수중") return t;
+    const acc = t.acceptedAt || t.createdAt;
+    const expireAt = acc + autoCompleteMs;
+    const latestForWorker = t.responderName ? latestAcceptedByResponder.get(t.responderName) : null;
+    const superseded = latestForWorker && latestForWorker.id !== t.id && latestForWorker.acc > acc;
+    const timedOut = now - acc >= autoCompleteMs;
+
+    if (superseded || timedOut) {
+      let completedAt = expireAt;
+      if (superseded && latestForWorker.acc < completedAt) {
+        completedAt = latestForWorker.acc;
+      }
+      if (!timedOut && superseded) {
+        completedAt = latestForWorker.acc;
+      }
+      return { ...t, status: "완료", completedAt };
+    }
+    return t;
+  });
+}
 
 function refreshLiveTimersOnly() {
   const now = Date.now();
@@ -953,8 +969,9 @@ function renderMainView() {
     if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
     return (a[timeKey] || a.createdAt) - (b[timeKey] || b.createdAt);
   };
-  const waiting = state.tickets.filter((t) => t.status === "대기중").sort((a, b) => sortUrgentFirst(a, b, "createdAt"));
-  const active = state.tickets.filter((t) => t.status === "접수중").sort((a, b) => sortUrgentFirst(a, b, "acceptedAt"));
+  const resolvedTickets = getResolvedTickets();
+  const waiting = resolvedTickets.filter((t) => t.status === "대기중").sort((a, b) => sortUrgentFirst(a, b, "createdAt"));
+  const active = resolvedTickets.filter((t) => t.status === "접수중").sort((a, b) => sortUrgentFirst(a, b, "acceptedAt"));
 
   document.getElementById("waitingCountNum").textContent = `${waiting.length}명`;
   document.getElementById("activeCountNum").textContent = `${active.length}명`;
@@ -995,24 +1012,39 @@ function renderPhoneDisplay(phone) {
 }
 
 function renderGroupView() {
-  const selector = document.getElementById("groupSelector");
   const tabBar = document.getElementById("groupTabBar");
+  const resolvedTickets = getResolvedTickets();
 
-  selector.innerHTML = [
-    `<option value="all">전체</option>`,
-    ...state.groups.map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`)
-  ].join("");
-  selector.value = state.selectedGroupId;
+  const totalWait = resolvedTickets.filter((t) => t.status === "대기중").length;
+  const totalActive = resolvedTickets.filter((t) => t.status === "접수중").length;
+  const sortedGroups = state.groups
+    .map((g, idx) => {
+      const waitCnt = resolvedTickets.filter((t) => t.groupId === g.id && t.status === "대기중").length;
+      const activeCnt = resolvedTickets.filter((t) => t.groupId === g.id && t.status === "접수중").length;
+      const hasContent = waitCnt > 0 || activeCnt > 0;
+      return { g, idx, waitCnt, activeCnt, hasContent };
+    })
+    .sort((a, b) => {
+      if (a.hasContent !== b.hasContent) return a.hasContent ? -1 : 1;
+      if (a.hasContent && b.hasContent) {
+        const aHasActive = a.activeCnt > 0 ? 1 : 0;
+        const bHasActive = b.activeCnt > 0 ? 1 : 0;
+        if (aHasActive !== bHasActive) return bHasActive - aHasActive;
+        const aTotal = a.waitCnt + a.activeCnt;
+        const bTotal = b.waitCnt + b.activeCnt;
+        if (aTotal !== bTotal) return bTotal - aTotal;
+      }
+      return a.idx - b.idx;
+    });
 
-  const totalWait = state.tickets.filter((t) => t.status === "대기중").length;
   tabBar.innerHTML = [
-    `<button type="button" class="group-tab-btn ${state.selectedGroupId === "all" ? "active" : ""}" data-select-group="all">전체 (${totalWait})</button>`,
-    ...state.groups.map((g) => {
-      const waitCnt = state.tickets.filter((t) => t.groupId === g.id && t.status === "대기중").length;
+    `<button type="button" class="group-tab-btn ${state.selectedGroupId === "all" ? "active" : ""}" data-select-group="all">전체 (${totalWait}${totalActive > 0 ? ` · 응대${totalActive}` : ""})</button>`,
+    ...sortedGroups.map(({ g, waitCnt, activeCnt }) => {
       const isActive = g.id === state.selectedGroupId;
+      const countLabel = activeCnt > 0 ? `${waitCnt} · 응대${activeCnt}` : `${waitCnt}`;
       return `
         <button type="button" class="group-tab-btn ${isActive ? "active" : ""}" data-select-group="${escapeHtml(g.id)}">
-          ${escapeHtml(g.name)} (${waitCnt})
+          ${escapeHtml(g.name)} (${countLabel})
         </button>
       `;
     })
@@ -1020,8 +1052,8 @@ function renderGroupView() {
 
   const now = Date.now();
   const groupTickets = state.selectedGroupId === "all"
-    ? state.tickets
-    : state.tickets.filter((t) => t.groupId === state.selectedGroupId);
+    ? resolvedTickets
+    : resolvedTickets.filter((t) => t.groupId === state.selectedGroupId);
   const sortUrgentFirst = (a, b, timeKey) => {
     if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
     return (a[timeKey] || a.createdAt) - (b[timeKey] || b.createdAt);
@@ -1548,12 +1580,7 @@ function bindEvents() {
     }
   });
 
-  // 그룹 선택 & 탭
-  document.getElementById("groupSelector").addEventListener("change", (e) => {
-    state.selectedGroupId = e.target.value;
-    renderGroupView();
-  });
-
+  // 그룹 탭 선택
   document.getElementById("groupTabBar").addEventListener("click", (e) => {
     const tab = e.target.closest("[data-select-group]");
     if (!tab) return;
@@ -1740,7 +1767,7 @@ function bindEvents() {
       }
     }
 
-    const filtered = sourceTickets
+    const filtered = getResolvedTickets(sourceTickets)
       .filter((t) => t.createdAt >= startMs && t.createdAt <= endMs)
       .sort((a, b) => a.createdAt - b.createdAt);
 

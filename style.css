@@ -448,12 +448,22 @@ body {
 /* 그룹화면 */
 .group-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   gap: 8px;
   margin-bottom: 16px;
+  padding-bottom: 4px;
+}
+
+.group-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .group-tab-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
   border: 1px solid var(--border);
   background: var(--surface-alt);
   padding: 7px 14px;
