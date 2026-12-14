@@ -58,7 +58,8 @@ const STORAGE_KEYS = {
   DEMO_STATE: "kiosk_demo_state_v1",
   IOS_BANNER_DISMISSED: "kiosk_ios_banner_dismissed_v1",
   DEVICE_ID: "kiosk_device_id_v1",
-  PUSH_SYNC_SIG: "kiosk_push_sync_sig_v1"
+  PUSH_SYNC_SIG: "kiosk_push_sync_sig_v1",
+  SENT_ALERTS: "kiosk_sent_alerts_v1"
 };
 
 /* ============================================================================
@@ -99,7 +100,26 @@ const state = {
   historyLoaded: false
 };
 
-const delayedAlertedIds = new Set();
+function getSentAlertMap() {
+  const raw = safeStorageGet(STORAGE_KEYS.SENT_ALERTS, {});
+  return raw && typeof raw === "object" ? raw : {};
+}
+
+function hasAlertedKey(key) {
+  const map = getSentAlertMap();
+  return Boolean(map[key]);
+}
+
+function markAlertedKey(key) {
+  const map = getSentAlertMap();
+  const now = Date.now();
+  // 48시간 지난 기록은 자동 정리
+  for (const [k, ts] of Object.entries(map)) {
+    if (now - Number(ts) > 48 * 60 * 60 * 1000) delete map[k];
+  }
+  map[key] = now;
+  safeStorageSet(STORAGE_KEYS.SENT_ALERTS, map);
+}
 const knownWaitingRoutes = new Map();
 let initialSnapshotDone = false;
 let fb = null; // Firebase SDK 참조 객체
@@ -374,6 +394,10 @@ function isCurrentWorkerAssignedToGroup(groupId) {
   return getAssignedGroupIdsForCurrentWorker().includes(groupId);
 }
 
+function getNotificationTitle(isUrgent) {
+  return isUrgent ? "🚨 [긴급] 대기 요청" : "[자재불출] 신규 대기 요청";
+}
+
 function handleTicketNotifications(nextTickets) {
   for (const t of nextTickets) {
     if (t.status !== "대기중") continue;
@@ -386,19 +410,18 @@ function handleTicketNotifications(nextTickets) {
 
     const assigned = isCurrentWorkerAssignedToGroup(t.groupId);
     if (assigned && state.notifyEnabled) {
-      const grp = state.groups.find((g) => g.id === t.groupId);
-      const prefix = isTransfer ? "[이관] " : "";
-      const title = t.isUrgent
-        ? `${prefix}🚨 [긴급] ${grp?.name || "자재불출"} 대기 요청`
-        : `${prefix}[${grp?.name || "자재불출"}] ${isTransfer ? "이관" : "신규"} 대기 요청`;
-      const body = `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`;
+      const title = getNotificationTitle(Boolean(t.isUrgent));
+      const body = isTransfer
+        ? `[이관] ${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`
+        : `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`;
+      const alertKey = isTransfer
+        ? `tr-${t.id}-${t.transferredAt || t.buttonId}`
+        : `new-${t.id}`;
 
-      // 서버 FCM과 동일한 tag(`new-${t.id}`)를 사용해 포그라운드에서도 OS 알림 1회만 표시 (중복 시 덮어쓰기)
-      dispatchLocalOrPushNotification(
-        title,
-        body,
-        isTransfer ? `tr-${t.id}-${t.buttonId}` : `new-${t.id}`
-      );
+      if (!hasAlertedKey(alertKey)) {
+        markAlertedKey(alertKey);
+        dispatchLocalOrPushNotification(title, body, alertKey);
+      }
     } else if (state.currentView === "main") {
       playAlertTone(Boolean(t.isUrgent));
     }
@@ -461,12 +484,15 @@ async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
     knownWaitingRoutes.set(ticketId, `${ticket.groupId}|${ticket.buttonId}`);
     persistDemoState();
     if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(ticket.groupId)) {
-      const grp = state.groups.find((g) => g.id === ticket.groupId);
-      dispatchLocalOrPushNotification(
-        ticket.isUrgent ? `🚨 [긴급] ${grp?.name || "자재불출"} 대기 요청` : `[${grp?.name || "자재불출"}] 신규 대기 요청`,
-        `${ticket.ticketNumber} · ${ticket.buttonName} (수량: ${ticket.quantity})`,
-        `new-${ticket.id}`
-      );
+      const alertKey = `new-${ticket.id}`;
+      if (!hasAlertedKey(alertKey)) {
+        markAlertedKey(alertKey);
+        dispatchLocalOrPushNotification(
+          getNotificationTitle(Boolean(ticket.isUrgent)),
+          `${ticket.ticketNumber} · ${ticket.buttonName} (수량: ${ticket.quantity})`,
+          alertKey
+        );
+      }
     } else if (state.currentView === "main") {
       playAlertTone(Boolean(ticket.isUrgent));
     }
@@ -578,12 +604,15 @@ async function transferTicket(ticketId, targetButtonId) {
   knownWaitingRoutes.set(target.id, `${target.groupId}|${target.buttonId}`);
   persistDemoState();
   if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(target.groupId)) {
-    const grp = state.groups.find((g) => g.id === target.groupId);
-    dispatchLocalOrPushNotification(
-      target.isUrgent ? `[이관] 🚨 [긴급] ${grp?.name || "자재불출"} 대기 요청` : `[이관] [${grp?.name || "자재불출"}] 대기 요청`,
-      `${target.ticketNumber} · ${target.buttonName} (수량: ${target.quantity})`,
-      `tr-${target.id}-${target.buttonId}`
-    );
+    const alertKey = `tr-${target.id}-${target.transferredAt || target.buttonId}`;
+    if (!hasAlertedKey(alertKey)) {
+      markAlertedKey(alertKey);
+      dispatchLocalOrPushNotification(
+        getNotificationTitle(Boolean(target.isUrgent)),
+        `[이관] ${target.ticketNumber} · ${target.buttonName} (수량: ${target.quantity})`,
+        alertKey
+      );
+    }
   }
   renderAll();
   showToast(`'${targetBtn.label}'(으)로 이관되었습니다.`, "success");
@@ -618,16 +647,20 @@ function startTimestampWatcher() {
 
     for (const t of state.tickets) {
       if (t.status === "대기중") {
-        const elapsed = now - t.createdAt;
-        if (elapsed >= TIMING.DELAY_ALERT_MS && !delayedAlertedIds.has(t.id)) {
-          delayedAlertedIds.add(t.id);
-          if (isCurrentWorkerAssignedToGroup(t.groupId)) {
-            const grp = state.groups.find((g) => g.id === t.groupId);
-            dispatchLocalOrPushNotification(
-              t.isUrgent ? `🚨 [긴급 · 지연 5분+] ${grp?.name || ""}` : `[지연 알림 5분+] ${grp?.name || ""}`,
-              `${t.ticketNumber} (${t.buttonName}) 대기 시간이 5분을 초과했습니다!`,
-              `delay-${t.id}`
-            );
+        const elapsedMin = Math.floor((now - t.createdAt) / 60000);
+        for (const step of [5, 10, 15]) {
+          if (elapsedMin >= step) {
+            const delayKey = `delay-${t.id}-${step}`;
+            if (!hasAlertedKey(delayKey)) {
+              markAlertedKey(delayKey);
+              if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(t.groupId)) {
+                dispatchLocalOrPushNotification(
+                  getNotificationTitle(Boolean(t.isUrgent)),
+                  `[지연 ${step}분 경과] ${t.ticketNumber} · ${t.buttonName} 대기 중입니다.`,
+                  delayKey
+                );
+              }
+            }
           }
         }
       }
@@ -1479,11 +1512,18 @@ function bindEvents() {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
 
-  // 알림 ON/OFF 스위치
+  // 알림 ON/OFF 스위치 (OFF 시 서버 FCM 토큰도 해제하여 백그라운드 푸시 완전 차단)
   document.getElementById("globalNotifyToggle").addEventListener("change", async (e) => {
     const wantOn = e.target.checked;
     if (wantOn) {
       await enableWebPush();
+    } else if (state.isFirebase && fb && state.fcmToken) {
+      try {
+        await fb.deleteDoc(fb.doc(fb.db, COLLECTIONS.PUSH_TOKENS, state.fcmToken));
+        safeStorageSet(STORAGE_KEYS.PUSH_SYNC_SIG, "");
+      } catch (err) {
+        console.warn("FCM 토큰 해제 실패:", err);
+      }
     }
     state.notifyEnabled = wantOn;
     safeStorageSet(STORAGE_KEYS.NOTIFY, wantOn);
@@ -2060,9 +2100,7 @@ function startKioskKeepAlive() {
     for (const id of knownWaitingRoutes.keys()) {
       if (!activeIds.has(id)) knownWaitingRoutes.delete(id);
     }
-    for (const id of delayedAlertedIds) {
-      if (!activeIds.has(id)) delayedAlertedIds.delete(id);
-    }
+
     if (state.isFirebase && fb && fb.enableNetwork && navigator.onLine) {
       fb.enableNetwork(fb.db).catch(() => {});
     }
