@@ -76,6 +76,10 @@
                 <svg id="fsIconExit" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>
               </button>
             </div>
+            <div id="kioskPauseBanner" class="pause-banner hidden" role="status">
+              <div class="pause-banner-title">⏸ 현재 번호표 접수가 일시중지되었습니다</div>
+              <p id="kioskPauseMessage" class="pause-banner-msg"></p>
+            </div>
             <div id="kioskButtonGrid" class="kiosk-button-grid"></div>
           </div>
 
@@ -136,7 +140,7 @@
             </div>
           </div>
 
-          <p class="muted group-bottom-notice">대기중 5분 경과 시 지연 알림이 울리며, 응대 시 5분 후 또는 다음 응대 시 자동 완료됩니다.</p>
+          <p id="groupBottomNotice" class="muted group-bottom-notice">대기중 5분 경과 시 지연 알림이 울리며, 응대 시 5분 후 또는 다음 응대 시 자동 완료됩니다.</p>
 
           <details class="history-details">
             <summary>최근 완료 / 취소 내역 보기 (<span id="groupHistoryCount">0</span>)</summary>
@@ -176,6 +180,13 @@
                 <option value="admin">전체설정</option>
               </select>
             </label>
+            <label class="form-field">
+              <span>이 기기 알림 소리 ON/OFF</span>
+              <select id="personalSoundEnabled">
+                <option value="on">켜짐 (ON)</option>
+                <option value="off">꺼짐 (OFF)</option>
+              </select>
+            </label>
             <div class="form-actions">
               <button type="submit" class="btn-primary">개인설정 저장</button>
             </div>
@@ -209,6 +220,10 @@
               <label class="form-field" style="grid-column: 1 / -1;">
                 <span>출고 요청 수량 버튼 텍스트 (쉼표로 구분)</span>
                 <input type="text" id="cfgQuantityOptions" placeholder="예: 1개, 2개, 3개, 5개, 10개 이상" />
+              </label>
+              <label class="form-field" style="grid-column: 1 / -1;">
+                <span>팝업 전화번호 안내 문구</span>
+                <input type="text" id="cfgPhoneHintText" placeholder="전화번호 입력시 빠른 출고가 가능합니다" />
               </label>
               <label class="form-field">
                 <span>대기중 라벨</span>
@@ -260,10 +275,70 @@
                 <span>기본 글자색</span>
                 <input type="color" id="cfgDefaultText" />
               </label>
+              <label class="form-field">
+                <span>핸드폰 숫자패드 크기</span>
+                <select id="cfgTenkeySize">
+                  <option value="sm">소 (Small)</option>
+                  <option value="md">중 (Medium)</option>
+                  <option value="lg">대 (Large)</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>최근 완료/취소 표시 개수</span>
+                <input type="number" id="cfgHistoryLimit" min="1" max="200" />
+              </label>
+              <label class="form-field">
+                <span>응대 후 자동완료 시간 (분)</span>
+                <input type="number" id="cfgAutoCompleteMinutes" min="1" max="120" />
+              </label>
+              <label class="form-field" style="grid-column: 1 / -1;">
+                <span>알림 소리 종류 (5종)</span>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <select id="cfgAlertSound" style="flex:1;">
+                    <option value="chime">1. 맑은 차임벨 (기본)</option>
+                    <option value="bell">2. 딩동 안내벨</option>
+                    <option value="beep">3. 전자 비프음</option>
+                    <option value="pulse">4. 경쾌한 상승음</option>
+                    <option value="siren">5. 강조 경보음</option>
+                  </select>
+                  <button type="button" id="testAlertSoundBtn" class="btn-secondary">미리듣기</button>
+                </div>
+              </label>
             </div>
 
             <h3 class="mt-16">개별 버튼 구성</h3>
             <div id="adminButtonList" class="admin-button-list"></div>
+
+            <hr class="divider" />
+            <h3>접수 일시중지 및 반복 시간 설정</h3>
+            <div class="form-grid-2">
+              <label class="form-field">
+                <span>수동 즉시 일시중지</span>
+                <select id="cfgPauseModeEnabled">
+                  <option value="off">해제 (정상 접수)</option>
+                  <option value="on">일시중지 (즉시 차단)</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>매일 반복 시간대 자동 일시중지</span>
+                <select id="cfgPauseScheduleEnabled">
+                  <option value="off">사용 안 함</option>
+                  <option value="on">매일 지정 시간 반복 차단</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>반복 일시중지 시작 시간</span>
+                <input type="time" id="cfgPauseStartTime" />
+              </label>
+              <label class="form-field">
+                <span>반복 일시중지 종료 시간</span>
+                <input type="time" id="cfgPauseEndTime" />
+              </label>
+              <label class="form-field" style="grid-column: 1 / -1;">
+                <span>일시중지 안내 문구</span>
+                <input type="text" id="cfgPauseNoticeText" placeholder="현재 자재 불출 일시중지 시간입니다. 운영 시간 이후 다시 요청해 주세요." />
+              </label>
+            </div>
 
             <hr class="divider" />
             <h3>기간별 요청 데이터 CSV 다운로드</h3>
@@ -328,7 +403,7 @@
         <div class="form-field">
           <span>방문자 핸드폰 번호 <strong class="req">*</strong></span>
           <input type="tel" id="reqPhone" inputmode="none" readonly placeholder="아래 숫자 버튼으로 입력하세요" />
-          <small class="field-hint">전화번호 입력시 빠른 출고가 가능합니다</small>
+          <small id="reqPhoneHint" class="field-hint">전화번호 입력시 빠른 출고가 가능합니다</small>
           <div id="phoneTenkey" class="tenkey-grid" aria-label="전화번호 숫자 키패드">
             <button type="button" class="tenkey-btn" data-key="1">1</button>
             <button type="button" class="tenkey-btn" data-key="2">2</button>
@@ -378,6 +453,30 @@
         <div class="modal-actions">
           <button type="button" class="btn-secondary" data-close-modal="passwordModal">취소</button>
           <button type="submit" class="btn-primary">확인</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 대기 티켓 다른 버튼으로 이관 모달 -->
+  <div id="transferModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>다른 버튼으로 이관</h3>
+        <button type="button" class="btn-close-sm" data-close-modal="transferModal">✕</button>
+      </div>
+      <form id="transferForm" class="form-stack">
+        <input type="hidden" id="transferTicketId" />
+        <div class="selected-btn-summary">
+          대상 번호표: <strong id="transferTicketInfo">-</strong>
+        </div>
+        <label class="form-field">
+          <span>이관할 버튼 선택 <strong class="req">*</strong></span>
+          <select id="transferTargetButton" required></select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" data-close-modal="transferModal">취소</button>
+          <button type="submit" class="btn-primary">이관하기</button>
         </div>
       </form>
     </div>

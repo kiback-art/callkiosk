@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   dashboardTitle: "실시간 현황판",
   promptTitle: "수령하실 자재 구분을 선택하세요",
   promptSubtitle: "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
+  phoneHintText: "전화번호 입력시 빠른 출고가 가능합니다",
   quantityOptions: ["1개", "2개", "3개", "5개", "10개 이상"],
   waitingLabel: "대기중",
   activeLabel: "접수중",
@@ -32,13 +33,22 @@ const DEFAULT_SETTINGS = {
   gridCols: 2,
   buttonSize: "lg",
   buttonShape: "rounded",
+  tenkeySize: "md",
+  historyLimit: 20,
+  autoCompleteMinutes: 5,
+  alertSound: "chime",
+  pauseModeEnabled: false,
+  pauseScheduleEnabled: false,
+  pauseStartTime: "12:00",
+  pauseEndTime: "13:00",
+  pauseNoticeText: "현재 자재 불출 일시중지 시간입니다. 운영 시간 이후 다시 요청해 주세요.",
   defaultBg: "#1e3a8a",
   defaultText: "#ffffff",
   buttons: [
-    { id: "btn_1", label: "기계 · 배관 자재", groupId: "grp_mech", bg: "#1e3a8a", color: "#ffffff" },
-    { id: "btn_2", label: "전기 · 계장 자재", groupId: "grp_elec", bg: "#0f766e", color: "#ffffff" },
-    { id: "btn_3", label: "안전 · 일반 소모품", groupId: "grp_gen", bg: "#b45309", color: "#ffffff" },
-    { id: "btn_4", label: "긴급 현장 불출", groupId: "grp_mech", bg: "#be123c", color: "#ffffff" }
+    { id: "btn_1", label: "기계 · 배관 자재", groupId: "grp_mech", urgentGroupId: "grp_mech", bg: "#1e3a8a", color: "#ffffff" },
+    { id: "btn_2", label: "전기 · 계장 자재", groupId: "grp_elec", bg: "#0f766e", urgentGroupId: "grp_elec", color: "#ffffff" },
+    { id: "btn_3", label: "안전 · 일반 소모품", groupId: "grp_gen", urgentGroupId: "grp_gen", bg: "#b45309", color: "#ffffff" },
+    { id: "btn_4", label: "긴급 현장 불출", groupId: "grp_mech", urgentGroupId: "grp_mech", bg: "#be123c", color: "#ffffff" }
   ]
 };
 
@@ -77,7 +87,8 @@ const state = {
     name: "",
     role: "",
     phone: "",
-    startView: "main"
+    startView: "main",
+    soundEnabled: true
   },
   groups: [],
   staff: [],
@@ -86,7 +97,7 @@ const state = {
 };
 
 const delayedAlertedIds = new Set();
-const knownWaitingIds = new Set();
+const knownWaitingRoutes = new Map();
 let initialSnapshotDone = false;
 let fb = null; // Firebase SDK 참조 객체
 let syncChannel = null;
@@ -136,21 +147,57 @@ function showToast(message, type = "info") {
   setTimeout(() => el.remove(), 4200);
 }
 
-function playAlertTone(isUrgent = false) {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+let sharedAudioCtx = null;
+
+function getAudioContext() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
+  }
+  if (sharedAudioCtx.state === "suspended") {
+    sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+function playToneSequence(ctx, notes, wave = "sine", peakGain = 0.12) {
+  let offset = 0;
+  for (const [freq, dur, gap = 0.04] of notes) {
+    const start = ctx.currentTime + offset;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = isUrgent ? "sawtooth" : "sine";
-    osc.frequency.setValueAtTime(isUrgent ? 880 : 660, ctx.currentTime);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.type = wave;
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(peakGain, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.36);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+    offset += dur + gap;
+  }
+}
+
+function playAlertTone(isUrgent = false, soundTypeOverride = null) {
+  if (!soundTypeOverride && state.personal.soundEnabled === false) return;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const kind = soundTypeOverride || state.settings.alertSound || "chime";
+    const gain = isUrgent ? 0.16 : 0.12;
+    if (kind === "bell") {
+      playToneSequence(ctx, isUrgent ? [[880, 0.18], [659, 0.22], [880, 0.22]] : [[784, 0.2], [587, 0.3]], "triangle", gain);
+    } else if (kind === "beep") {
+      playToneSequence(ctx, isUrgent ? [[988, 0.12], [988, 0.12], [988, 0.16]] : [[880, 0.12], [880, 0.14]], "square", gain * 0.65);
+    } else if (kind === "pulse") {
+      playToneSequence(ctx, isUrgent ? [[587, 0.1], [784, 0.1], [1046, 0.22]] : [[523, 0.11], [659, 0.11], [784, 0.2]], "sine", gain);
+    } else if (kind === "siren") {
+      playToneSequence(ctx, isUrgent ? [[880, 0.14, 0.02], [660, 0.14, 0.02], [880, 0.16, 0.02], [660, 0.16]] : [[880, 0.15, 0.02], [660, 0.18]], "sawtooth", gain * 0.6);
+    } else {
+      playToneSequence(ctx, isUrgent ? [[784, 0.15], [1046, 0.22], [1046, 0.22]] : [[660, 0.16], [880, 0.26]], "sine", gain);
+    }
   } catch {
     /* audio blocked before user gesture */
   }
@@ -284,7 +331,7 @@ function initDemoMode() {
   }
 
   state.tickets.forEach((t) => {
-    if (t.status === "대기중") knownWaitingIds.add(t.id);
+    if (t.status === "대기중") knownWaitingRoutes.set(t.id, `${t.groupId}|${t.buttonId}`);
   });
   initialSnapshotDone = true;
   renderAll();
@@ -336,16 +383,25 @@ function isCurrentWorkerAssignedToGroup(groupId) {
 
 function handleTicketNotifications(nextTickets) {
   for (const t of nextTickets) {
-    if (t.status === "대기중" && !knownWaitingIds.has(t.id)) {
-      knownWaitingIds.add(t.id);
-      if (initialSnapshotDone && isCurrentWorkerAssignedToGroup(t.groupId)) {
-        const grp = state.groups.find((g) => g.id === t.groupId);
-        dispatchLocalOrPushNotification(
-          t.isUrgent ? `[긴급출고] ${grp?.name || "자재불출"} 대기 요청` : `[${grp?.name || "자재불출"}] 신규 대기 요청`,
-          `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`,
-          `new-${t.id}`
-        );
-      }
+    if (t.status !== "대기중") continue;
+    const routeKey = `${t.groupId}|${t.buttonId}`;
+    const prevRoute = knownWaitingRoutes.get(t.id);
+    if (prevRoute === routeKey) continue;
+    const isTransfer = prevRoute !== undefined || Boolean(t.transferredFromButtonName);
+    knownWaitingRoutes.set(t.id, routeKey);
+    if (!initialSnapshotDone) continue;
+
+    const assigned = isCurrentWorkerAssignedToGroup(t.groupId);
+    if (assigned && state.notifyEnabled) {
+      const grp = state.groups.find((g) => g.id === t.groupId);
+      const prefix = isTransfer ? "[이관] " : "";
+      dispatchLocalOrPushNotification(
+        t.isUrgent ? `${prefix}🚨 [긴급] ${grp?.name || "자재불출"} 대기 요청` : `${prefix}[${grp?.name || "자재불출"}] ${isTransfer ? "이관" : "신규"} 대기 요청`,
+        `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`,
+        `${isTransfer ? "tr" : "new"}-${t.id}-${t.buttonId}`
+      );
+    } else if (state.currentView === "main") {
+      playAlertTone(Boolean(t.isUrgent));
     }
   }
 }
@@ -365,6 +421,7 @@ async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
   const btn = state.settings.buttons.find((b) => b.id === buttonId);
   if (!btn) return null;
 
+  const targetGroupId = isUrgent ? (btn.urgentGroupId || btn.groupId) : btn.groupId;
   const ticketId = `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const ticketNumber = generateNextTicketNumber();
   const ticket = {
@@ -372,7 +429,7 @@ async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
     ticketNumber,
     buttonId: btn.id,
     buttonName: btn.label,
-    groupId: btn.groupId,
+    groupId: targetGroupId,
     quantity: String(quantity || "").trim() || "1개",
     phone: (phone || "").trim(),
     isUrgent: Boolean(isUrgent),
@@ -387,15 +444,17 @@ async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
     await fb.setDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId), ticket);
   } else {
     state.tickets.unshift(ticket);
-    knownWaitingIds.add(ticketId);
+    knownWaitingRoutes.set(ticketId, `${ticket.groupId}|${ticket.buttonId}`);
     persistDemoState();
-    if (isCurrentWorkerAssignedToGroup(ticket.groupId)) {
+    if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(ticket.groupId)) {
       const grp = state.groups.find((g) => g.id === ticket.groupId);
       dispatchLocalOrPushNotification(
-        ticket.isUrgent ? `[긴급출고] ${grp?.name || "자재불출"} 대기 요청` : `[${grp?.name || "자재불출"}] 신규 대기 요청`,
+        ticket.isUrgent ? `🚨 [긴급] ${grp?.name || "자재불출"} 대기 요청` : `[${grp?.name || "자재불출"}] 신규 대기 요청`,
         `${ticket.ticketNumber} · ${ticket.buttonName} (수량: ${ticket.quantity})`,
         `new-${ticket.id}`
       );
+    } else if (state.currentView === "main") {
+      playAlertTone(Boolean(ticket.isUrgent));
     }
     renderAll();
   }
@@ -404,8 +463,8 @@ async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
 
 async function respondToTicket(ticketId) {
   const responderName = state.personal.name.trim();
-  if (!responderName) {
-    showToast("개인설정에서 먼저 이름(담당자)을 입력해 주세요.", "warn");
+  if (!state.personal.locked || !responderName) {
+    showToast("개인설정에서 담당자 등록을 먼저 확정한 후 응대할 수 있습니다.", "warn");
     switchView("personal");
     return;
   }
@@ -467,6 +526,72 @@ async function respondToTicket(ticketId) {
   showToast(`${target.ticketNumber} 응대 시작 (${responderName})`, "success");
 }
 
+async function transferTicket(ticketId, targetButtonId) {
+  const targetBtn = state.settings.buttons.find((b) => b.id === targetButtonId);
+  if (!targetBtn) {
+    showToast("이관할 버튼을 찾을 수 없습니다.", "warn");
+    return;
+  }
+  const now = Date.now();
+
+  if (state.isFirebase && fb) {
+    try {
+      await fb.runTransaction(fb.db, async (tx) => {
+        const ref = fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) throw new Error("요청 건을 찾을 수 없습니다.");
+        const data = snap.data();
+        if (data.status !== "대기중") {
+          throw new Error(`이미 '${data.status}' 상태여서 이관할 수 없습니다.`);
+        }
+        if (data.buttonId === targetBtn.id) {
+          throw new Error("현재와 동일한 버튼으로는 이관할 수 없습니다.");
+        }
+        const nextGroupId = data.isUrgent ? (targetBtn.urgentGroupId || targetBtn.groupId) : targetBtn.groupId;
+        tx.update(ref, {
+          buttonId: targetBtn.id,
+          buttonName: targetBtn.label,
+          groupId: nextGroupId,
+          transferredAt: now,
+          transferredFromButtonName: data.buttonName || ""
+        });
+      });
+      showToast(`'${targetBtn.label}'(으)로 이관되었습니다.`, "success");
+    } catch (err) {
+      showToast(err.message || "이관에 실패했습니다.", "danger");
+    }
+    return;
+  }
+
+  const target = state.tickets.find((t) => t.id === ticketId);
+  if (!target || target.status !== "대기중") {
+    showToast("대기중인 요청만 이관할 수 있습니다.", "danger");
+    return;
+  }
+  if (target.buttonId === targetBtn.id) {
+    showToast("현재와 동일한 버튼으로는 이관할 수 없습니다.", "warn");
+    return;
+  }
+  const prevBtnName = target.buttonName || "";
+  target.buttonId = targetBtn.id;
+  target.buttonName = targetBtn.label;
+  target.groupId = target.isUrgent ? (targetBtn.urgentGroupId || targetBtn.groupId) : targetBtn.groupId;
+  target.transferredAt = now;
+  target.transferredFromButtonName = prevBtnName;
+  knownWaitingRoutes.set(target.id, `${target.groupId}|${target.buttonId}`);
+  persistDemoState();
+  if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(target.groupId)) {
+    const grp = state.groups.find((g) => g.id === target.groupId);
+    dispatchLocalOrPushNotification(
+      target.isUrgent ? `[이관] 🚨 [긴급] ${grp?.name || "자재불출"} 대기 요청` : `[이관] [${grp?.name || "자재불출"}] 대기 요청`,
+      `${target.ticketNumber} · ${target.buttonName} (수량: ${target.quantity})`,
+      `tr-${target.id}-${target.buttonId}`
+    );
+  }
+  renderAll();
+  showToast(`'${targetBtn.label}'(으)로 이관되었습니다.`, "success");
+}
+
 async function updateTicketStatus(ticketId, nextStatus) {
   const now = Date.now();
   if (state.isFirebase && fb) {
@@ -502,14 +627,15 @@ function startTimestampWatcher() {
           if (isCurrentWorkerAssignedToGroup(t.groupId)) {
             const grp = state.groups.find((g) => g.id === t.groupId);
             dispatchLocalOrPushNotification(
-              t.isUrgent ? `[긴급출고 · 지연 5분+] ${grp?.name || ""}` : `[지연 알림 5분+] ${grp?.name || ""}`,
+              t.isUrgent ? `🚨 [긴급 · 지연 5분+] ${grp?.name || ""}` : `[지연 알림 5분+] ${grp?.name || ""}`,
               `${t.ticketNumber} (${t.buttonName}) 대기 시간이 5분을 초과했습니다!`,
               `delay-${t.id}`
             );
           }
         }
       } else if (t.status === "접수중" && t.acceptedAt) {
-        if (now - t.acceptedAt >= TIMING.AUTO_COMPLETE_MS) {
+        const autoCompleteMs = Math.max(1, Number(state.settings.autoCompleteMinutes) || 5) * 60 * 1000;
+        if (now - t.acceptedAt >= autoCompleteMs) {
           if (state.isFirebase && fb) {
             fb.updateDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, t.id), {
               status: "완료",
@@ -524,14 +650,58 @@ function startTimestampWatcher() {
       }
     }
 
+    const pauseState = isKioskPausedNow();
+    const pauseKey = `${pauseState.paused}|${pauseState.scheduleLabel}|${pauseState.notice}`;
     if (demoChanged) {
       persistDemoState();
       renderAll();
     } else {
+      if (lastPauseCheckState !== null && lastPauseCheckState !== pauseKey) {
+        renderMainView();
+      }
       refreshLiveTimersOnly();
     }
+    lastPauseCheckState = pauseKey;
   }, 1000);
 }
+
+function parseTimeToMinutes(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+function isKioskPausedNow() {
+  const cfg = state.settings;
+  const notice = (cfg.pauseNoticeText || DEFAULT_SETTINGS.pauseNoticeText).trim();
+  if (cfg.pauseModeEnabled) {
+    return { paused: true, notice, scheduleLabel: "" };
+  }
+  if (cfg.pauseScheduleEnabled) {
+    const startMin = parseTimeToMinutes(cfg.pauseStartTime);
+    const endMin = parseTimeToMinutes(cfg.pauseEndTime);
+    if (startMin !== null && endMin !== null && startMin !== endMin) {
+      const now = new Date();
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      const inWindow = startMin < endMin
+        ? (curMin >= startMin && curMin < endMin)
+        : (curMin >= startMin || curMin < endMin);
+      if (inWindow) {
+        return {
+          paused: true,
+          notice,
+          scheduleLabel: `${cfg.pauseStartTime} ~ ${cfg.pauseEndTime}`
+        };
+      }
+    }
+  }
+  return { paused: false, notice, scheduleLabel: "" };
+}
+
+let lastPauseCheckState = null;
 
 function refreshLiveTimersOnly() {
   const now = Date.now();
@@ -713,6 +883,11 @@ function renderPersonalView() {
     document.getElementById("personalRole").value = "";
     document.getElementById("personalPhone").value = "";
   }
+
+  const soundSel = document.getElementById("personalSoundEnabled");
+  if (soundSel) {
+    soundSel.value = state.personal.soundEnabled === false ? "off" : "on";
+  }
 }
 
 function renderHeaderAndNav() {
@@ -744,6 +919,16 @@ function renderMainView() {
   document.getElementById("labelWaitingList").textContent = `${cfg.waitingLabel} 리스트`;
   document.getElementById("labelActiveList").textContent = `${cfg.activeLabel} 리스트`;
 
+  const pauseStatus = isKioskPausedNow();
+  const pauseBanner = document.getElementById("kioskPauseBanner");
+  const pauseMsg = document.getElementById("kioskPauseMessage");
+  if (pauseBanner && pauseMsg) {
+    pauseBanner.classList.toggle("hidden", !pauseStatus.paused);
+    pauseMsg.textContent = pauseStatus.scheduleLabel
+      ? `${pauseStatus.notice} (${pauseStatus.scheduleLabel})`
+      : pauseStatus.notice;
+  }
+
   const grid = document.getElementById("kioskButtonGrid");
   grid.style.gridTemplateColumns = `repeat(${Math.max(1, Math.min(4, Number(cfg.gridCols) || 2))}, minmax(0, 1fr))`;
 
@@ -754,8 +939,9 @@ function renderMainView() {
       const color = btn.color || cfg.defaultText;
       return `
         <button type="button"
-          class="kiosk-btn size-${cfg.buttonSize} shape-${cfg.buttonShape}"
+          class="kiosk-btn size-${cfg.buttonSize} shape-${cfg.buttonShape} ${pauseStatus.paused ? "paused-disabled" : ""}"
           style="background:${escapeHtml(bg)};color:${escapeHtml(color)};"
+          ${pauseStatus.paused ? 'disabled aria-disabled="true"' : ''}
           data-request-btn="${escapeHtml(btn.id)}">
           <span>${escapeHtml(btn.label)}</span>
         </button>
@@ -842,10 +1028,17 @@ function renderGroupView() {
   };
   const waiting = groupTickets.filter((t) => t.status === "대기중").sort((a, b) => sortUrgentFirst(a, b, "createdAt"));
   const active = groupTickets.filter((t) => t.status === "접수중").sort((a, b) => sortUrgentFirst(a, b, "acceptedAt"));
+  const historyLimit = Math.max(1, Number(state.settings.historyLimit) || 20);
   const history = groupTickets
     .filter((t) => t.status === "완료" || t.status === "취소")
     .sort((a, b) => (b.completedAt || b.createdAt) - (a.completedAt || a.createdAt))
-    .slice(0, 20);
+    .slice(0, historyLimit);
+
+  const autoMin = Math.max(1, Number(state.settings.autoCompleteMinutes) || 5);
+  const noticeEl = document.getElementById("groupBottomNotice");
+  if (noticeEl) {
+    noticeEl.textContent = `대기중 5분 경과 시 지연 알림이 울리며, 응대 시 ${autoMin}분 후 또는 다음 응대 시 자동 완료됩니다.`;
+  }
 
   document.getElementById("groupWaitingCount").textContent = waiting.length;
   document.getElementById("groupActiveCount").textContent = active.length;
@@ -858,7 +1051,7 @@ function renderGroupView() {
           return `
             <div class="ticket-card ${t.isUrgent ? "urgent" : ""} ${isDelayed ? "delayed" : ""}">
               <div class="ticket-card-top">
-                <span class="ticket-no">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
+                <span class="ticket-no">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}${t.transferredFromButtonName ? `<span class="badge-transfer">이관됨</span>` : ""}</span>
                 <div>
                   ${isDelayed ? `<span class="badge-delay">5분 지연</span>` : ""}
                   <span class="badge-timer" data-timer-ts="${t.createdAt}">${formatElapsed(now - t.createdAt)}</span>
@@ -870,6 +1063,7 @@ function renderGroupView() {
               </div>
               <div class="ticket-actions">
                 <button type="button" class="btn-primary" data-respond-id="${escapeHtml(t.id)}">응대</button>
+                <button type="button" class="btn-secondary" data-transfer-id="${escapeHtml(t.id)}">이관</button>
               </div>
             </div>
           `;
@@ -939,6 +1133,7 @@ function renderAdminView() {
   document.getElementById("cfgDashboardTitle").value = cfg.dashboardTitle;
   document.getElementById("cfgPromptTitle").value = cfg.promptTitle;
   document.getElementById("cfgPromptSubtitle").value = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
+  document.getElementById("cfgPhoneHintText").value = cfg.phoneHintText || DEFAULT_SETTINGS.phoneHintText;
   document.getElementById("cfgQuantityOptions").value = (cfg.quantityOptions || DEFAULT_SETTINGS.quantityOptions).join(", ");
   document.getElementById("cfgWaitingLabel").value = cfg.waitingLabel;
   document.getElementById("cfgActiveLabel").value = cfg.activeLabel;
@@ -948,6 +1143,15 @@ function renderAdminView() {
   document.getElementById("cfgButtonShape").value = cfg.buttonShape;
   document.getElementById("cfgDefaultBg").value = cfg.defaultBg;
   document.getElementById("cfgDefaultText").value = cfg.defaultText;
+  document.getElementById("cfgTenkeySize").value = cfg.tenkeySize || "md";
+  document.getElementById("cfgHistoryLimit").value = cfg.historyLimit ?? 20;
+  document.getElementById("cfgAutoCompleteMinutes").value = cfg.autoCompleteMinutes ?? 5;
+  document.getElementById("cfgAlertSound").value = cfg.alertSound || "chime";
+  document.getElementById("cfgPauseModeEnabled").value = cfg.pauseModeEnabled ? "on" : "off";
+  document.getElementById("cfgPauseScheduleEnabled").value = cfg.pauseScheduleEnabled ? "on" : "off";
+  document.getElementById("cfgPauseStartTime").value = cfg.pauseStartTime || "12:00";
+  document.getElementById("cfgPauseEndTime").value = cfg.pauseEndTime || "13:00";
+  document.getElementById("cfgPauseNoticeText").value = cfg.pauseNoticeText || DEFAULT_SETTINGS.pauseNoticeText;
 
   // 버튼 개수에 맞춰 배열 길이 보정
   const count = Math.max(1, Math.min(12, Number(cfg.buttonCount) || 4));
@@ -956,6 +1160,7 @@ function renderAdminView() {
       id: `btn_${Date.now()}_${cfg.buttons.length}`,
       label: `요청 버튼 ${cfg.buttons.length + 1}`,
       groupId: state.groups[0]?.id || "",
+      urgentGroupId: state.groups[0]?.id || "",
       bg: cfg.defaultBg,
       color: cfg.defaultText
     });
@@ -965,24 +1170,39 @@ function renderAdminView() {
   btnList.innerHTML = cfg.buttons
     .slice(0, count)
     .map(
-      (b, idx) => `
+      (b, idx) => {
+        const urgentGid = b.urgentGroupId || b.groupId;
+        return `
       <div class="admin-item-row" data-btn-idx="${idx}">
         <div class="admin-item-inline">
           <strong>버튼 #${idx + 1}</strong>
           <input type="text" class="cfg-btn-label" value="${escapeHtml(b.label)}" placeholder="버튼 텍스트" />
-          <select class="cfg-btn-group">
-            ${state.groups
-              .map(
-                (g) =>
-                  `<option value="${escapeHtml(g.id)}" ${g.id === b.groupId ? "selected" : ""}>${escapeHtml(g.name)}</option>`
-              )
-              .join("")}
-          </select>
+          <label>기본그룹
+            <select class="cfg-btn-group">
+              ${state.groups
+                .map(
+                  (g) =>
+                    `<option value="${escapeHtml(g.id)}" ${g.id === b.groupId ? "selected" : ""}>${escapeHtml(g.name)}</option>`
+                )
+                .join("")}
+            </select>
+          </label>
+          <label>긴급그룹
+            <select class="cfg-btn-urgent-group">
+              ${state.groups
+                .map(
+                  (g) =>
+                    `<option value="${escapeHtml(g.id)}" ${g.id === urgentGid ? "selected" : ""}>${escapeHtml(g.name)}</option>`
+                )
+                .join("")}
+            </select>
+          </label>
           <label>배경 <input type="color" class="cfg-btn-bg" value="${escapeHtml(b.bg || cfg.defaultBg)}" /></label>
           <label>글자 <input type="color" class="cfg-btn-color" value="${escapeHtml(b.color || cfg.defaultText)}" /></label>
         </div>
       </div>
-    `
+    `;
+      }
     )
     .join("");
 
@@ -1225,16 +1445,33 @@ function bindEvents() {
     btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
   });
 
+  function updateRequestModalGroupDisplay() {
+    const btnId = document.getElementById("reqButtonId").value;
+    const btn = state.settings.buttons.find((b) => b.id === btnId);
+    if (!btn) return;
+    const isUrgent = document.getElementById("reqIsUrgent").checked;
+    const targetGid = isUrgent ? (btn.urgentGroupId || btn.groupId) : btn.groupId;
+    const grp = state.groups.find((g) => g.id === targetGid);
+    document.getElementById("reqGroupName").textContent = isUrgent
+      ? `${grp?.name || "미지정"} (긴급 지정)`
+      : (grp?.name || "미지정");
+  }
+
+  document.getElementById("reqIsUrgent").addEventListener("change", updateRequestModalGroupDisplay);
+
   // 메인화면 버튼 클릭 -> 요청 팝업 (수량 버튼 렌더링 및 첫 번째 버튼 기본 선택)
   document.getElementById("kioskButtonGrid").addEventListener("click", (e) => {
     const btnEl = e.target.closest("[data-request-btn]");
     if (!btnEl) return;
+    const pauseStatus = isKioskPausedNow();
+    if (pauseStatus.paused) {
+      showToast(pauseStatus.notice, "warn");
+      return;
+    }
     const btn = state.settings.buttons.find((b) => b.id === btnEl.dataset.requestBtn);
     if (!btn) return;
-    const grp = state.groups.find((g) => g.id === btn.groupId);
     document.getElementById("reqButtonId").value = btn.id;
     document.getElementById("reqButtonName").textContent = btn.label;
-    document.getElementById("reqGroupName").textContent = grp?.name || "미지정";
 
     const opts = (state.settings.quantityOptions && state.settings.quantityOptions.length)
       ? state.settings.quantityOptions
@@ -1245,7 +1482,12 @@ function bindEvents() {
       .join("");
     document.getElementById("reqQuantity").value = opts[0];
     document.getElementById("reqPhone").value = "";
+    document.getElementById("reqPhoneHint").textContent = state.settings.phoneHintText || DEFAULT_SETTINGS.phoneHintText;
+    const tenkey = document.getElementById("phoneTenkey");
+    tenkey.classList.remove("tenkey-sm", "tenkey-md", "tenkey-lg");
+    tenkey.classList.add(`tenkey-${state.settings.tenkeySize || "md"}`);
     document.getElementById("reqIsUrgent").checked = false;
+    updateRequestModalGroupDisplay();
     document.getElementById("requestModal").classList.remove("hidden");
   });
 
@@ -1282,6 +1524,12 @@ function bindEvents() {
   // 요청 폼 제출
   document.getElementById("requestForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const pauseStatus = isKioskPausedNow();
+    if (pauseStatus.paused) {
+      closeModal("requestModal");
+      showToast(pauseStatus.notice, "warn");
+      return;
+    }
     const buttonId = document.getElementById("reqButtonId").value;
     const quantity = document.getElementById("reqQuantity").value;
     const phone = document.getElementById("reqPhone").value.trim();
@@ -1313,10 +1561,43 @@ function bindEvents() {
     renderGroupView();
   });
 
-  // 그룹 화면 카드 액션 (응대 / 완료 / 취소)
+  function openTransferModal(ticketId) {
+    const ticket = state.tickets.find((t) => t.id === ticketId);
+    if (!ticket || ticket.status !== "대기중") {
+      showToast("대기중인 요청만 이관할 수 있습니다.", "warn");
+      return;
+    }
+    const activeButtons = (state.settings.buttons || []).slice(0, Number(state.settings.buttonCount) || 4);
+    const otherButtons = activeButtons.filter((b) => b.id !== ticket.buttonId);
+    if (!otherButtons.length) {
+      showToast("이관할 수 있는 다른 버튼이 없습니다.", "warn");
+      return;
+    }
+
+    document.getElementById("transferTicketId").value = ticket.id;
+    document.getElementById("transferTicketInfo").textContent = `${ticket.isUrgent ? "[긴급] " : ""}${ticket.ticketNumber} · ${ticket.buttonName}`;
+    const sel = document.getElementById("transferTargetButton");
+    sel.innerHTML = otherButtons
+      .map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.label)}</option>`)
+      .join("");
+    document.getElementById("transferModal").classList.remove("hidden");
+  }
+
+  document.getElementById("transferForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const tid = document.getElementById("transferTicketId").value;
+    const targetBtnId = document.getElementById("transferTargetButton").value;
+    closeModal("transferModal");
+    await transferTicket(tid, targetBtnId);
+  });
+
+  // 그룹 화면 카드 액션 (응대 / 이관 / 완료 / 취소)
   document.getElementById("view-group").addEventListener("click", (e) => {
     const respBtn = e.target.closest("[data-respond-id]");
     if (respBtn) return respondToTicket(respBtn.dataset.respondId);
+
+    const transferBtn = e.target.closest("[data-transfer-id]");
+    if (transferBtn) return openTransferModal(transferBtn.dataset.transferId);
 
     const compBtn = e.target.closest("[data-complete-id]");
     if (compBtn) return updateTicketStatus(compBtn.dataset.completeId, "완료");
@@ -1341,12 +1622,14 @@ function bindEvents() {
   document.getElementById("personalForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const startView = document.getElementById("personalStartView").value;
+    const soundEnabled = document.getElementById("personalSoundEnabled").value !== "off";
 
-    // 이미 기기 등록 잠금된 경우 시작 화면 설정만 업데이트
+    // 이미 기기 등록 잠금된 경우 시작 화면 및 소리 설정 업데이트
     if (state.personal.locked && state.personal.staffId) {
       state.personal.startView = startView;
+      state.personal.soundEnabled = soundEnabled;
       safeStorageSet(STORAGE_KEYS.PERSONAL, state.personal);
-      showToast("기본 시작 화면이 저장되었습니다.", "success");
+      showToast("개인설정이 저장되었습니다.", "success");
       return;
     }
 
@@ -1392,6 +1675,7 @@ function bindEvents() {
       role: staff.role || "",
       phone: staff.phone || "",
       startView,
+      soundEnabled,
       locked: true
     };
     safeStorageSet(STORAGE_KEYS.PERSONAL, state.personal);
@@ -1500,16 +1784,25 @@ function bindEvents() {
     showToast(`${filtered.length}건의 데이터를 CSV로 다운로드했습니다.`, "success");
   });
 
+  // 알림 소리 미리듣기
+  document.getElementById("testAlertSoundBtn").addEventListener("click", () => {
+    const soundKind = document.getElementById("cfgAlertSound").value || "chime";
+    playAlertTone(false, soundKind);
+  });
+
   // 전체설정 저장
   document.getElementById("saveAdminSettingsBtn").addEventListener("click", async () => {
     const count = Math.max(1, Math.min(12, Number(document.getElementById("cfgButtonCount").value) || 4));
     const buttons = [];
     document.querySelectorAll("#adminButtonList .admin-item-row").forEach((row, idx) => {
       const prev = state.settings.buttons[idx] || { id: `btn_${Date.now()}_${idx}` };
+      const groupId = row.querySelector(".cfg-btn-group").value;
+      const urgentGroupId = row.querySelector(".cfg-btn-urgent-group")?.value || groupId;
       buttons.push({
         id: prev.id,
         label: row.querySelector(".cfg-btn-label").value.trim() || `버튼 ${idx + 1}`,
-        groupId: row.querySelector(".cfg-btn-group").value,
+        groupId,
+        urgentGroupId,
         bg: row.querySelector(".cfg-btn-bg").value,
         color: row.querySelector(".cfg-btn-color").value
       });
@@ -1519,6 +1812,7 @@ function bindEvents() {
       dashboardTitle: document.getElementById("cfgDashboardTitle").value.trim() || "실시간 현황판",
       promptTitle: document.getElementById("cfgPromptTitle").value.trim() || "수령하실 자재 구분을 선택하세요",
       promptSubtitle: document.getElementById("cfgPromptSubtitle").value.trim() || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
+      phoneHintText: document.getElementById("cfgPhoneHintText").value.trim() || DEFAULT_SETTINGS.phoneHintText,
       quantityOptions: document.getElementById("cfgQuantityOptions").value
         .split(",")
         .map((s) => s.trim())
@@ -1529,6 +1823,15 @@ function bindEvents() {
       gridCols: Number(document.getElementById("cfgGridCols").value) || 2,
       buttonSize: document.getElementById("cfgButtonSize").value,
       buttonShape: document.getElementById("cfgButtonShape").value,
+      tenkeySize: document.getElementById("cfgTenkeySize").value || "md",
+      historyLimit: Math.max(1, Math.min(200, Number(document.getElementById("cfgHistoryLimit").value) || 20)),
+      autoCompleteMinutes: Math.max(1, Math.min(120, Number(document.getElementById("cfgAutoCompleteMinutes").value) || 5)),
+      alertSound: document.getElementById("cfgAlertSound").value || "chime",
+      pauseModeEnabled: document.getElementById("cfgPauseModeEnabled").value === "on",
+      pauseScheduleEnabled: document.getElementById("cfgPauseScheduleEnabled").value === "on",
+      pauseStartTime: document.getElementById("cfgPauseStartTime").value || "12:00",
+      pauseEndTime: document.getElementById("cfgPauseEndTime").value || "13:00",
+      pauseNoticeText: document.getElementById("cfgPauseNoticeText").value.trim() || DEFAULT_SETTINGS.pauseNoticeText,
       defaultBg: document.getElementById("cfgDefaultBg").value,
       defaultText: document.getElementById("cfgDefaultText").value,
       buttons
@@ -1663,8 +1966,8 @@ function startKioskKeepAlive() {
     const activeIds = new Set(
       state.tickets.filter((t) => t.status === "대기중" || t.status === "접수중").map((t) => t.id)
     );
-    for (const id of knownWaitingIds) {
-      if (!activeIds.has(id)) knownWaitingIds.delete(id);
+    for (const id of knownWaitingRoutes.keys()) {
+      if (!activeIds.has(id)) knownWaitingRoutes.delete(id);
     }
     for (const id of delayedAlertedIds) {
       if (!activeIds.has(id)) delayedAlertedIds.delete(id);
@@ -1686,6 +1989,15 @@ async function bootstrap() {
   document.getElementById("personalRole").value = state.personal.role || "";
   document.getElementById("personalPhone").value = state.personal.phone || "";
   document.getElementById("personalStartView").value = state.personal.startView || "main";
+  document.getElementById("personalSoundEnabled").value = state.personal.soundEnabled === false ? "off" : "on";
+
+  const unlockOnce = () => {
+    getAudioContext();
+    window.removeEventListener("pointerdown", unlockOnce);
+    window.removeEventListener("keydown", unlockOnce);
+  };
+  window.addEventListener("pointerdown", unlockOnce, { passive: true });
+  window.addEventListener("keydown", unlockOnce, { passive: true });
 
   state.notifyEnabled = Boolean(safeStorageGet(STORAGE_KEYS.NOTIFY, false));
 
