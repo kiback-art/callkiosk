@@ -4,7 +4,7 @@
 importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js");
 importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js");
 
-const CACHE_NAME = "material-kiosk-v5";
+const CACHE_NAME = "material-kiosk-v7";
 const APP_SHELL = [
   "./",
   "./index.html",

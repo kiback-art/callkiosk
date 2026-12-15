@@ -64,6 +64,7 @@ const STORAGE_KEYS = {
 };
 
 let settingsLoadedFromServerOrCache = false;
+let groupsLoadedFromServer = false;
 
 /* ============================================================================
  * 앱 상태
@@ -350,8 +351,12 @@ function subscribeFirebaseRealtime() {
       return;
     }
     state.groups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    groupsLoadedFromServer = true;
     if (state.selectedGroupId !== "all" && !state.groups.some((g) => g.id === state.selectedGroupId)) {
       state.selectedGroupId = "all";
+    }
+    if (state.notifyEnabled && state.fcmToken) {
+      syncPushTokenMetadata();
     }
     renderAll();
   }, (err) => console.warn("그룹 구독 오류:", err));
@@ -363,6 +368,9 @@ function subscribeFirebaseRealtime() {
       return;
     }
     state.staff = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (state.notifyEnabled && state.fcmToken && groupsLoadedFromServer) {
+      syncPushTokenMetadata();
+    }
     renderAll();
   }, (err) => console.warn("담당자 구독 오류:", err));
 
@@ -463,9 +471,10 @@ function handleTicketNotifications(nextTickets) {
     const assigned = isCurrentWorkerAssignedToGroup(t.groupId);
     if (assigned && state.notifyEnabled) {
       const title = getNotificationTitle(Boolean(t.isUrgent));
+      const urgentPrefix = t.isUrgent ? "🚨 [긴급] " : "";
       const body = isTransfer
-        ? `[이관] ${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`
-        : `${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`;
+        ? `${urgentPrefix}[이관] ${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`
+        : `${urgentPrefix}${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`;
       const alertKey = isTransfer
         ? `tr-${t.id}-${t.transferredAt || t.buttonId}`
         : `new-${t.id}`;
@@ -757,7 +766,7 @@ function startTimestampWatcher() {
               if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(t.groupId)) {
                 dispatchLocalOrPushNotification(
                   getNotificationTitle(Boolean(t.isUrgent)),
-                  `[지연 ${step}분 경과] ${t.ticketNumber} · ${t.buttonName} 대기 중입니다.`,
+                  `${t.isUrgent ? "🚨 [긴급] " : ""}[지연 ${step}분 경과] ${t.ticketNumber} · ${t.buttonName} 대기 중입니다.`,
                   delayKey
                 );
               }
@@ -898,6 +907,7 @@ async function registerServiceWorkers() {
 
 async function syncPushTokenMetadata() {
   if (!state.isFirebase || !fb || !state.fcmToken) return;
+  if (!groupsLoadedFromServer) return;
   const assignedGroupIds = getAssignedGroupIdsForCurrentWorker();
   const sig = JSON.stringify({
     token: state.fcmToken,
@@ -945,7 +955,7 @@ async function enableWebPush() {
       if (!mainSwRegistration) {
         mainSwRegistration = await navigator.serviceWorker.register("./service-worker.js", { scope: "./" });
       }
-      const readyReg = mainSwRegistration || (await navigator.serviceWorker.ready);
+      const readyReg = await navigator.serviceWorker.ready;
       const token = await fb.getToken(messaging, {
         vapidKey: FCM_VAPID_KEY,
         serviceWorkerRegistration: readyReg
@@ -1622,7 +1632,17 @@ function bindEvents() {
   document.getElementById("globalNotifyToggle").addEventListener("change", async (e) => {
     const wantOn = e.target.checked;
     if (wantOn) {
-      await enableWebPush();
+      const permOk = await enableWebPush();
+      if (!permOk) {
+        e.target.checked = false;
+        state.notifyEnabled = false;
+        safeStorageSet(STORAGE_KEYS.NOTIFY, false);
+        renderHeaderAndNav();
+        return;
+      }
+      if (state.isFirebase && !state.fcmToken) {
+        showToast("알림은 켜졌으나 푸시 토큰 발급이 지연되었습니다. (?) 버튼에서 등록 상태를 확인하세요.", "warn");
+      }
     } else if (state.isFirebase && fb && state.fcmToken) {
       try {
         await fb.deleteDoc(fb.doc(fb.db, COLLECTIONS.PUSH_TOKENS, state.fcmToken));
