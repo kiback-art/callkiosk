@@ -59,8 +59,11 @@ const STORAGE_KEYS = {
   IOS_BANNER_DISMISSED: "kiosk_ios_banner_dismissed_v1",
   DEVICE_ID: "kiosk_device_id_v1",
   PUSH_SYNC_SIG: "kiosk_push_sync_sig_v1",
-  SENT_ALERTS: "kiosk_sent_alerts_v1"
+  SENT_ALERTS: "kiosk_sent_alerts_v1",
+  CACHED_SETTINGS: "kiosk_cached_settings_v1"
 };
+
+let settingsLoadedFromServerOrCache = false;
 
 /* ============================================================================
  * 앱 상태
@@ -329,10 +332,14 @@ function subscribeFirebaseRealtime() {
   fb.onSnapshot(fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config"), (snap) => {
     if (snap.exists()) {
       state.settings = { ...DEFAULT_SETTINGS, ...snap.data() };
+      settingsLoadedFromServerOrCache = true;
+      safeStorageSet(STORAGE_KEYS.CACHED_SETTINGS, state.settings);
       renderAll();
     } else if (!seededCheckDone.settings) {
       seededCheckDone.settings = true;
+      settingsLoadedFromServerOrCache = true;
       fb.setDoc(fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config"), DEFAULT_SETTINGS).catch(() => {});
+      renderAll();
     }
   }, (err) => console.warn("설정 구독 오류:", err));
 
@@ -373,6 +380,7 @@ function subscribeFirebaseRealtime() {
 }
 
 function initDemoMode() {
+  settingsLoadedFromServerOrCache = true;
   const saved = safeStorageGet(STORAGE_KEYS.DEMO_STATE, null);
   if (saved) {
     state.groups = saved.groups || structuredClone(DEFAULT_GROUPS);
@@ -738,8 +746,12 @@ function startTimestampWatcher() {
       if (t.status === "대기중") {
         const elapsedMin = Math.floor((now - t.createdAt) / 60000);
         for (const step of [5, 10, 15]) {
+          const delayKey = `delay-${t.id}-${step}`;
+          if (t[`delaySent${step}`]) {
+            markAlertedKey(delayKey);
+            continue;
+          }
           if (elapsedMin >= step) {
-            const delayKey = `delay-${t.id}-${step}`;
             if (!hasAlertedKey(delayKey)) {
               markAlertedKey(delayKey);
               if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(t.groupId)) {
@@ -866,16 +878,18 @@ function refreshLiveTimersOnly() {
 /* ============================================================================
  * PWA Service Worker & FCM 웹 푸시
  * ============================================================================ */
-let fcmSwRegistration = null;
+let mainSwRegistration = null;
 
 async function registerServiceWorkers() {
   if (!("serviceWorker" in navigator)) return;
   try {
-    await navigator.serviceWorker.register("./service-worker.js");
-    if (state.isFirebase) {
-      fcmSwRegistration = await navigator.serviceWorker.register("./firebase-messaging-sw.js", {
-        scope: "./fcm-scope/"
-      });
+    mainSwRegistration = await navigator.serviceWorker.register("./service-worker.js", { scope: "./" });
+    // 기존 분리 스코프(./fcm-scope/) 워커가 남아 있으면 정리해 단일 스코프로 통일
+    const regs = await navigator.serviceWorker.getRegistrations();
+    for (const reg of regs) {
+      if (reg.scope && reg.scope.includes("/fcm-scope")) {
+        reg.unregister().catch(() => {});
+      }
     }
   } catch (err) {
     console.warn("Service Worker 등록 생략/실패:", err);
@@ -928,24 +942,26 @@ async function enableWebPush() {
   if (state.isFirebase && fb && FCM_VAPID_KEY && FCM_VAPID_KEY !== "YOUR_VAPID_KEY") {
     try {
       const messaging = fb.getMessaging(fb.app);
-      if (!fcmSwRegistration) {
-        fcmSwRegistration = await navigator.serviceWorker.register("./firebase-messaging-sw.js", {
-          scope: "./fcm-scope/"
-        });
+      if (!mainSwRegistration) {
+        mainSwRegistration = await navigator.serviceWorker.register("./service-worker.js", { scope: "./" });
       }
+      const readyReg = mainSwRegistration || (await navigator.serviceWorker.ready);
       const token = await fb.getToken(messaging, {
         vapidKey: FCM_VAPID_KEY,
-        serviceWorkerRegistration: fcmSwRegistration
+        serviceWorkerRegistration: readyReg
       });
       if (token) {
         state.fcmToken = token;
         await syncPushTokenMetadata();
         fb.onMessage(messaging, (payload) => {
-          // 앱이 열려 있을 때는 onSnapshot(handleTicketNotifications)이 소리/토스트를 처리하므로 중복 OS 알림 생략
-          const title = payload.notification?.title || payload.data?.title || "";
-          const body = payload.notification?.body || payload.data?.body || "";
-          if (!initialSnapshotDone && title) {
-            showToast(`${title}: ${body}`, "warn");
+          if (!state.notifyEnabled) return;
+          const data = payload.data || {};
+          const title = data.title || payload.notification?.title || "";
+          const body = data.body || payload.notification?.body || "";
+          const tag = data.tag || `fcm-${Date.now()}`;
+          if (title && !hasAlertedKey(tag)) {
+            markAlertedKey(tag);
+            dispatchLocalOrPushNotification(title, body, tag);
           }
         });
       }
@@ -1094,6 +1110,7 @@ function renderMainView() {
   }
 
   const grid = document.getElementById("kioskButtonGrid");
+  grid.style.visibility = settingsLoadedFromServerOrCache ? "visible" : "hidden";
   grid.style.gridTemplateColumns = `repeat(${Math.max(1, Math.min(4, Number(cfg.gridCols) || 2))}, minmax(0, 1fr))`;
 
   const activeButtons = (cfg.buttons || []).slice(0, Number(cfg.buttonCount) || 4);
@@ -2225,6 +2242,19 @@ async function bootstrap() {
   window.addEventListener("keydown", unlockOnce, { passive: true });
 
   state.notifyEnabled = Boolean(safeStorageGet(STORAGE_KEYS.NOTIFY, false));
+
+  const cachedSettings = safeStorageGet(STORAGE_KEYS.CACHED_SETTINGS, null);
+  if (cachedSettings && typeof cachedSettings === "object") {
+    state.settings = { ...DEFAULT_SETTINGS, ...cachedSettings };
+    settingsLoadedFromServerOrCache = true;
+  } else {
+    setTimeout(() => {
+      if (!settingsLoadedFromServerOrCache) {
+        settingsLoadedFromServerOrCache = true;
+        renderMainView();
+      }
+    }, 1500);
+  }
 
   bindEvents();
   renderAll();

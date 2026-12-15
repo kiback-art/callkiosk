@@ -1,7 +1,10 @@
 /* ============================================================================
- * PWA Service Worker (오프라인 셸 캐싱 + Web Push 수신)
+ * 통합 PWA Service Worker (오프라인 셸 캐싱 + FCM 단일 스코프 Web Push 수신)
  * ============================================================================ */
-const CACHE_NAME = "material-kiosk-v3";
+importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js");
+importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js");
+
+const CACHE_NAME = "material-kiosk-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -10,6 +13,16 @@ const APP_SHELL = [
   "./firebase-config.js",
   "./manifest.json"
 ];
+
+const FIREBASE_SW_CONFIG = {
+  apiKey: "AIzaSyBP9jky_uvmb1n0fvDqi2uu0d3kgZFuoQU",
+  authDomain: "call-1f556.firebaseapp.com",
+  projectId: "call-1f556",
+  storageBucket: "call-1f556.firebasestorage.app",
+  messagingSenderId: "609144928174",
+  appId: "1:609144928174:web:df7f8775adb54039a6fa3f",
+  measurementId: "G-VRR6LLX2RE"
+};
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -43,40 +56,31 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-/* 표준 Web Push 이벤트 처리 (백그라운드/앱 종료 상태 수신) */
-self.addEventListener("push", (event) => {
-  let payload = {
-    title: "자재수령대기 알림",
-    body: "새로운 자재 불출 요청이 있습니다.",
-    tag: "kiosk-alert",
-    url: "./index.html#group"
-  };
+try {
+  if (typeof firebase !== "undefined" && FIREBASE_SW_CONFIG.apiKey && FIREBASE_SW_CONFIG.apiKey !== "YOUR_API_KEY") {
+    firebase.initializeApp(FIREBASE_SW_CONFIG);
+    const messaging = firebase.messaging();
 
-  if (event.data) {
-    try {
-      const data = event.data.json();
-      payload = {
-        title: data.notification?.title || data.data?.title || payload.title,
-        body: data.notification?.body || data.data?.body || payload.body,
-        tag: data.data?.tag || payload.tag,
-        url: data.data?.url || "./index.html#group"
-      };
-    } catch {
-      payload.body = event.data.text();
-    }
+    messaging.onBackgroundMessage((payload) => {
+      const data = payload.data || {};
+      const title = data.title || payload.notification?.title || "자재수령대기 알림";
+      const body = data.body || payload.notification?.body || "새로운 자재 수령 요청이 등록되었습니다.";
+      const tag = data.tag || "fcm-kiosk-alert";
+      const url = data.url || "./index.html#group";
+
+      return self.registration.showNotification(title, {
+        body,
+        tag,
+        renotify: false,
+        requireInteraction: true,
+        vibrate: [200, 100, 200],
+        data: { url }
+      });
+    });
   }
-
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      tag: payload.tag,
-      renotify: false,
-      requireInteraction: true,
-      vibrate: [200, 100, 200],
-      data: { url: payload.url }
-    })
-  );
-});
+} catch (err) {
+  console.warn("SW FCM 초기화 생략:", err);
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
