@@ -1,7 +1,7 @@
 /* ============================================================================
  * PWA Service Worker (오프라인 셸 캐싱 + Web Push 수신)
  * ============================================================================ */
-const CACHE_NAME = "material-kiosk-v2";
+const CACHE_NAME = "material-kiosk-v3";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -49,7 +49,7 @@ self.addEventListener("push", (event) => {
     title: "자재수령대기 알림",
     body: "새로운 자재 불출 요청이 있습니다.",
     tag: "kiosk-alert",
-    url: "./index.html"
+    url: "./index.html#group"
   };
 
   if (event.data) {
@@ -59,7 +59,7 @@ self.addEventListener("push", (event) => {
         title: data.notification?.title || data.data?.title || payload.title,
         body: data.notification?.body || data.data?.body || payload.body,
         tag: data.data?.tag || payload.tag,
-        url: data.data?.url || payload.url
+        url: data.data?.url || "./index.html#group"
       };
     } catch {
       payload.body = event.data.text();
@@ -70,7 +70,7 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(payload.title, {
       body: payload.body,
       tag: payload.tag,
-      renotify: true,
+      renotify: false,
       requireInteraction: true,
       vibrate: [200, 100, 200],
       data: { url: payload.url }
@@ -80,11 +80,15 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || "./index.html";
+  const targetUrl = event.notification.data?.url || "./index.html#group";
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
       for (const client of clients) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          await client.focus();
+          client.postMessage({ type: "NAVIGATE_VIEW", view: "group" });
+          return client;
+        }
       }
       if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     })

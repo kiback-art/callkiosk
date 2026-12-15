@@ -29,7 +29,7 @@ if (FIREBASE_SW_CONFIG.apiKey && FIREBASE_SW_CONFIG.apiKey !== "YOUR_API_KEY") {
     self.registration.showNotification(title, {
       body,
       tag,
-      renotify: true,
+      renotify: false,
       requireInteraction: true,
       vibrate: [200, 100, 200],
       data: { url: "./index.html#group" }
@@ -39,11 +39,15 @@ if (FIREBASE_SW_CONFIG.apiKey && FIREBASE_SW_CONFIG.apiKey !== "YOUR_API_KEY") {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || "./index.html";
+  const targetUrl = event.notification.data?.url || "./index.html#group";
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
       for (const client of clients) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          await client.focus();
+          client.postMessage({ type: "NAVIGATE_VIEW", view: "group" });
+          return client;
+        }
       }
       if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     })

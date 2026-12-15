@@ -255,28 +255,72 @@ async function dispatchLocalOrPushNotification(title, body, tag = "kiosk") {
 /* ============================================================================
  * 데이터 계층 (Firebase Firestore vs 로컬 데모 모드)
  * ============================================================================ */
+let initDataLayerPromise = null;
+const pendingTicketActions = new Set();
+let lastTicketRefreshAt = 0;
+
 async function initDataLayer() {
-  if (state.isFirebase) {
-    try {
-      const [appMod, fsMod, msgMod] = await Promise.all([
-        import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
-        import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"),
-        import("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js")
-      ]);
-      const app = appMod.initializeApp(FIREBASE_CONFIG);
-      const db = fsMod.getFirestore(app);
-      fb = { ...fsMod, ...msgMod, app, db };
+  if (initDataLayerPromise) return initDataLayerPromise;
+  initDataLayerPromise = (async () => {
+    if (state.isFirebase) {
+      try {
+        const [appMod, fsMod, msgMod] = await Promise.all([
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"),
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js")
+        ]);
+        const app = appMod.initializeApp(FIREBASE_CONFIG);
+        const db = fsMod.getFirestore(app);
+        fb = { ...fsMod, ...msgMod, app, db };
 
-      subscribeFirebaseRealtime();
-      return;
-    } catch (err) {
-      console.error("Firebase 초기화 실패, 로컬 데모 모드로 전환:", err);
-      state.isFirebase = false;
-      showToast("Firebase 연결 실패로 로컬 데모 모드로 동작합니다.", "warn");
+        subscribeFirebaseRealtime();
+        return;
+      } catch (err) {
+        console.error("Firebase 초기화 실패, 로컬 데모 모드로 전환:", err);
+        state.isFirebase = false;
+        showToast("Firebase 연결 실패로 로컬 데모 모드로 동작합니다.", "warn");
+      }
     }
-  }
 
-  initDemoMode();
+    initDemoMode();
+  })();
+  return initDataLayerPromise;
+}
+
+async function ensureFirebaseReady() {
+  if (!state.isFirebase) return false;
+  if (!fb) {
+    await initDataLayer();
+  }
+  if (!state.isFirebase || !fb) return false;
+  if (fb.enableNetwork) {
+    await fb.enableNetwork(fb.db).catch(() => {});
+  }
+  return true;
+}
+
+async function refreshActiveTicketsNow(force = false) {
+  if (!state.isFirebase || !fb) return;
+  const now = Date.now();
+  if (!force && now - lastTicketRefreshAt < 2000) return;
+  lastTicketRefreshAt = now;
+  try {
+    if (fb.enableNetwork) {
+      await fb.enableNetwork(fb.db).catch(() => {});
+    }
+    const q = fb.query(
+      fb.collection(fb.db, COLLECTIONS.TICKETS),
+      fb.where("status", "in", ["대기중", "접수중"])
+    );
+    const snap = await fb.getDocs(q);
+    const nextTickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    handleTicketNotifications(nextTickets);
+    state.tickets = nextTickets;
+    initialSnapshotDone = true;
+    renderAll();
+  } catch (err) {
+    console.warn("티켓 즉시 새로고침 실패:", err);
+  }
 }
 
 let seededCheckDone = { settings: false, groups: false, staff: false };
@@ -509,9 +553,20 @@ async function respondToTicket(ticketId) {
     return;
   }
 
-  const now = Date.now();
+  if (pendingTicketActions.has(ticketId)) return;
+  pendingTicketActions.add(ticketId);
+  try {
+    if (state.isFirebase) {
+      const ready = await ensureFirebaseReady();
+      if (!ready) {
+        showToast("서버에 연결 중입니다. 잠시 후 다시 눌러주세요.", "warn");
+        return;
+      }
+    }
 
-  if (state.isFirebase && fb) {
+    const now = Date.now();
+
+    if (state.isFirebase && fb) {
     try {
       // 트랜잭션으로 중복 응대 원천 차단 (기존 접수중 건은 화면/CSV에서 자동 완료 처리되어 DB 쓰기 생략)
       await fb.runTransaction(fb.db, async (tx) => {
@@ -547,6 +602,9 @@ async function respondToTicket(ticketId) {
   persistDemoState();
   renderAll();
   showToast(`${target.ticketNumber} 응대 시작 (${responderName})`, "success");
+  } finally {
+    pendingTicketActions.delete(ticketId);
+  }
 }
 
 async function transferTicket(ticketId, targetButtonId) {
@@ -555,9 +613,20 @@ async function transferTicket(ticketId, targetButtonId) {
     showToast("이관할 버튼을 찾을 수 없습니다.", "warn");
     return;
   }
-  const now = Date.now();
+  if (pendingTicketActions.has(ticketId)) return;
+  pendingTicketActions.add(ticketId);
+  try {
+    if (state.isFirebase) {
+      const ready = await ensureFirebaseReady();
+      if (!ready) {
+        showToast("서버에 연결 중입니다. 잠시 후 다시 눌러주세요.", "warn");
+        return;
+      }
+    }
 
-  if (state.isFirebase && fb) {
+    const now = Date.now();
+
+    if (state.isFirebase && fb) {
     try {
       await fb.runTransaction(fb.db, async (tx) => {
         const ref = fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId);
@@ -616,25 +685,45 @@ async function transferTicket(ticketId, targetButtonId) {
   }
   renderAll();
   showToast(`'${targetBtn.label}'(으)로 이관되었습니다.`, "success");
+  } finally {
+    pendingTicketActions.delete(ticketId);
+  }
 }
 
 async function updateTicketStatus(ticketId, nextStatus) {
-  const now = Date.now();
-  if (state.isFirebase && fb) {
-    await fb.updateDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId), {
-      status: nextStatus,
-      completedAt: now
-    });
-  } else {
-    const target = state.tickets.find((t) => t.id === ticketId);
-    if (target) {
-      target.status = nextStatus;
-      target.completedAt = now;
-      persistDemoState();
-      renderAll();
+  if (pendingTicketActions.has(ticketId)) return;
+  pendingTicketActions.add(ticketId);
+  try {
+    if (state.isFirebase) {
+      const ready = await ensureFirebaseReady();
+      if (!ready) {
+        showToast("서버에 연결 중입니다. 잠시 후 다시 눌러주세요.", "warn");
+        return;
+      }
     }
+
+    const now = Date.now();
+    if (state.isFirebase && fb) {
+      await fb.updateDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId), {
+        status: nextStatus,
+        completedAt: now
+      });
+    } else {
+      const target = state.tickets.find((t) => t.id === ticketId);
+      if (target) {
+        target.status = nextStatus;
+        target.completedAt = now;
+        persistDemoState();
+        renderAll();
+      }
+    }
+    showToast(`상태가 '${nextStatus}'(으)로 변경되었습니다.`, "info");
+  } catch (err) {
+    console.error("티켓 상태 변경 오류:", err);
+    showToast(err.message || "상태 변경에 실패했습니다. 네트워크를 확인해주세요.", "danger");
+  } finally {
+    pendingTicketActions.delete(ticketId);
   }
-  showToast(`상태가 '${nextStatus}'(으)로 변경되었습니다.`, "info");
 }
 
 /* ============================================================================
@@ -2079,10 +2168,16 @@ function startKioskKeepAlive() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       requestKioskWakeLock();
-      if (state.isFirebase && fb && fb.enableNetwork) {
-        fb.enableNetwork(fb.db).catch(() => {});
-      }
+      refreshActiveTicketsNow();
     }
+  });
+
+  window.addEventListener("pageshow", () => {
+    refreshActiveTicketsNow();
+  });
+
+  window.addEventListener("focus", () => {
+    refreshActiveTicketsNow();
   });
 
   window.addEventListener("online", () => {
@@ -2134,20 +2229,37 @@ async function bootstrap() {
   bindEvents();
   renderAll();
   checkIosInstallBanner();
-  await registerServiceWorkers();
-  await initDataLayer();
+
+  const getHashView = () => {
+    const h = (window.location.hash || "").replace("#", "");
+    return ["main", "group", "personal"].includes(h) ? h : "";
+  };
+  const initialView = getHashView() || (state.personal.startView && state.personal.startView !== "admin" ? state.personal.startView : "main");
+  switchView(initialView);
+
+  window.addEventListener("hashchange", () => {
+    const hv = getHashView();
+    if (hv) {
+      switchView(hv);
+      refreshActiveTicketsNow();
+    }
+  });
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.data?.type === "NAVIGATE_VIEW") {
+        switchView(event.data.view || "group");
+        refreshActiveTicketsNow(true);
+      }
+    });
+  }
+
+  await Promise.all([registerServiceWorkers(), initDataLayer()]);
   if (state.notifyEnabled && "Notification" in window && Notification.permission === "granted") {
     enableWebPush().catch(() => {});
   }
   startTimestampWatcher();
   startKioskKeepAlive();
-
-  const initialView = state.personal.startView || "main";
-  if (initialView !== "admin") {
-    switchView(initialView);
-  } else {
-    switchView("main");
-  }
 }
 
 bootstrap();
