@@ -506,6 +506,19 @@
     </div>
   </div>
 
+  <!-- 초기 로딩/처리중 오버레이 -->
+  <div id="appLoadingOverlay" class="loading-overlay hidden" role="status" aria-live="polite" aria-label="서버 연결 및 목록 불러오는 중">
+    <div class="loading-overlay-box">
+      <svg class="loading-hourglass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 22h14"/>
+        <path d="M5 2h14"/>
+        <path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/>
+        <path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>
+      </svg>
+      <p id="loadingOverlayText" class="loading-overlay-text">서버 연결 및 목록 불러오는 중...</p>
+    </div>
+  </div>
+
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 

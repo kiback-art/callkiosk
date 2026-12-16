@@ -1094,3 +1094,50 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   border-radius: 999px;
   margin-left: 4px;
 }
+
+/* 전체 화면 로딩 오버레이 (모래시계) */
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.loading-overlay.hidden {
+  display: none !important;
+}
+
+.loading-overlay-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  color: #ffffff;
+  text-align: center;
+}
+
+.loading-hourglass {
+  width: 46px;
+  height: 46px;
+  color: #fde68a;
+  animation: hourglassFlip 1.8s ease-in-out infinite;
+}
+
+@keyframes hourglassFlip {
+  0% { transform: rotate(0deg); }
+  45% { transform: rotate(180deg); }
+  55% { transform: rotate(180deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.loading-overlay-text {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}

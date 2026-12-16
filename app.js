@@ -166,6 +166,32 @@ function formatElapsed(ms) {
   return `${m}:${s}`;
 }
 
+let loadingOverlayTimer = null;
+
+function showLoadingOverlay(message = "서버 연결 및 목록 불러오는 중...", timeoutMs = 4500, notifyOnTimeout = true) {
+  const el = document.getElementById("appLoadingOverlay");
+  const txt = document.getElementById("loadingOverlayText");
+  if (!el) return;
+  if (txt) txt.textContent = message;
+  el.classList.remove("hidden");
+  if (loadingOverlayTimer) clearTimeout(loadingOverlayTimer);
+  loadingOverlayTimer = setTimeout(() => {
+    hideLoadingOverlay();
+    if (notifyOnTimeout) {
+      showToast("서버 연결이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.", "warn");
+    }
+  }, timeoutMs);
+}
+
+function hideLoadingOverlay() {
+  if (loadingOverlayTimer) {
+    clearTimeout(loadingOverlayTimer);
+    loadingOverlayTimer = null;
+  }
+  const el = document.getElementById("appLoadingOverlay");
+  if (el) el.classList.add("hidden");
+}
+
 function showToast(message, type = "info") {
   const container = document.getElementById("toastContainer");
   const el = document.createElement("div");
@@ -384,12 +410,17 @@ function subscribeFirebaseRealtime() {
     handleTicketNotifications(nextTickets);
     state.tickets = nextTickets;
     initialSnapshotDone = true;
+    hideLoadingOverlay();
     renderAll();
-  }, (err) => console.warn("티켓 구독 오류:", err));
+  }, (err) => {
+    console.warn("티켓 구독 오류:", err);
+    hideLoadingOverlay();
+  });
 }
 
 function initDemoMode() {
   settingsLoadedFromServerOrCache = true;
+  hideLoadingOverlay();
   const saved = safeStorageGet(STORAGE_KEYS.DEMO_STATE, null);
   if (saved) {
     state.groups = saved.groups || structuredClone(DEFAULT_GROUPS);
@@ -574,9 +605,17 @@ async function respondToTicket(ticketId) {
   if (pendingTicketActions.has(ticketId)) return;
   pendingTicketActions.add(ticketId);
   try {
+    let slowTimer = null;
     if (state.isFirebase) {
+      if (!fb || !initialSnapshotDone) {
+        showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
+      } else {
+        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 350);
+      }
       const ready = await ensureFirebaseReady();
       if (!ready) {
+        if (slowTimer) clearTimeout(slowTimer);
+        hideLoadingOverlay();
         showToast("서버에 연결 중입니다. 잠시 후 다시 눌러주세요.", "warn");
         return;
       }
@@ -621,6 +660,8 @@ async function respondToTicket(ticketId) {
   renderAll();
   showToast(`${target.ticketNumber} 응대 시작 (${responderName})`, "success");
   } finally {
+    if (typeof slowTimer !== "undefined" && slowTimer) clearTimeout(slowTimer);
+    if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
     pendingTicketActions.delete(ticketId);
   }
 }
@@ -634,9 +675,17 @@ async function transferTicket(ticketId, targetButtonId) {
   if (pendingTicketActions.has(ticketId)) return;
   pendingTicketActions.add(ticketId);
   try {
+    let slowTimer = null;
     if (state.isFirebase) {
+      if (!fb || !initialSnapshotDone) {
+        showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
+      } else {
+        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 350);
+      }
       const ready = await ensureFirebaseReady();
       if (!ready) {
+        if (slowTimer) clearTimeout(slowTimer);
+        hideLoadingOverlay();
         showToast("서버에 연결 중입니다. 잠시 후 다시 눌러주세요.", "warn");
         return;
       }
@@ -704,6 +753,8 @@ async function transferTicket(ticketId, targetButtonId) {
   renderAll();
   showToast(`'${targetBtn.label}'(으)로 이관되었습니다.`, "success");
   } finally {
+    if (typeof slowTimer !== "undefined" && slowTimer) clearTimeout(slowTimer);
+    if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
     pendingTicketActions.delete(ticketId);
   }
 }
@@ -712,9 +763,17 @@ async function updateTicketStatus(ticketId, nextStatus) {
   if (pendingTicketActions.has(ticketId)) return;
   pendingTicketActions.add(ticketId);
   try {
+    let slowTimer = null;
     if (state.isFirebase) {
+      if (!fb || !initialSnapshotDone) {
+        showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
+      } else {
+        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 350);
+      }
       const ready = await ensureFirebaseReady();
       if (!ready) {
+        if (slowTimer) clearTimeout(slowTimer);
+        hideLoadingOverlay();
         showToast("서버에 연결 중입니다. 잠시 후 다시 눌러주세요.", "warn");
         return;
       }
@@ -740,6 +799,8 @@ async function updateTicketStatus(ticketId, nextStatus) {
     console.error("티켓 상태 변경 오류:", err);
     showToast(err.message || "상태 변경에 실패했습니다. 네트워크를 확인해주세요.", "danger");
   } finally {
+    if (typeof slowTimer !== "undefined" && slowTimer) clearTimeout(slowTimer);
+    if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
     pendingTicketActions.delete(ticketId);
   }
 }
@@ -2345,6 +2406,9 @@ async function bootstrap() {
     });
   }
 
+  if (state.isFirebase && !initialSnapshotDone) {
+    showLoadingOverlay("서버 연결 및 목록 불러오는 중...", 4500, true);
+  }
   await Promise.all([registerServiceWorkers(), initDataLayer()]);
   if (state.notifyEnabled && "Notification" in window && Notification.permission === "granted") {
     enableWebPush().catch(() => {});
