@@ -884,8 +884,67 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
 
 .app-shell.kiosk-fullscreen .top-header,
 .app-shell.kiosk-fullscreen .bottom-nav,
-.app-shell.kiosk-fullscreen .info-banner {
+.app-shell.kiosk-fullscreen .info-banner,
+.app-shell.dashboard-fullscreen .top-header,
+.app-shell.dashboard-fullscreen .bottom-nav,
+.app-shell.dashboard-fullscreen .info-banner,
+.app-shell.dashboard-fullscreen .kiosk-buttons-panel {
   display: none !important;
+}
+
+.kiosk-dashboard-panel .panel-header {
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+#dashboardTitle {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dashboard-header-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: clamp(4px, 1.4vw, 8px);
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.kiosk-dashboard-panel .dashboard-counts {
+  gap: clamp(4px, 1.2vw, 8px);
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.kiosk-dashboard-panel .count-chip {
+  padding: clamp(4px, 1.2vw, 6px) clamp(6px, 2vw, 12px);
+  font-size: clamp(0.68rem, 2.8vw, 0.85rem);
+  gap: clamp(3px, 1vw, 6px);
+  white-space: nowrap;
+}
+
+.kiosk-dashboard-panel .btn-icon-fs {
+  width: clamp(28px, 8vw, 34px);
+  height: clamp(28px, 8vw, 34px);
+}
+
+.kiosk-dashboard-panel .btn-icon-fs svg {
+  width: clamp(15px, 4.2vw, 18px);
+  height: clamp(15px, 4.2vw, 18px);
+}
+
+.app-shell.dashboard-fullscreen {
+  padding-bottom: 16px;
+}
+
+.app-shell.dashboard-fullscreen .kiosk-layout {
+  grid-template-columns: 1fr;
+}
+
+.app-shell.dashboard-fullscreen .kiosk-dashboard-panel {
+  min-height: calc(100vh - 36px);
 }
 
 /* 요청 팝업 전화번호 숫자 텐키 */

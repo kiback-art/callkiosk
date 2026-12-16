@@ -86,6 +86,7 @@ const state = {
   selectedGroupId: "all",
   adminUnlocked: false,
   isKioskFullscreen: false,
+  isDashboardFullscreen: false,
   pendingPasswordAction: null,
   notifyEnabled: false,
   fcmToken: null,
@@ -1614,12 +1615,50 @@ function bindEvents() {
     }
   }
 
+  function setDashboardFullscreen(enable) {
+    state.isDashboardFullscreen = enable;
+    const shell = document.getElementById("app");
+    const btn = document.getElementById("dashboardFullscreenToggleBtn");
+    const enterIcon = document.getElementById("dashFsIconEnter");
+    const exitIcon = document.getElementById("dashFsIconExit");
+
+    if (enable && state.isKioskFullscreen) {
+      setKioskFullscreen(false);
+    }
+    shell.classList.toggle("dashboard-fullscreen", enable);
+    if (btn) {
+      btn.classList.toggle("active", enable);
+      btn.title = enable ? "현황판 전체화면 해제 (비밀번호 필요)" : "현황판만 전체화면 전환";
+    }
+    if (enterIcon) enterIcon.classList.toggle("hidden", enable);
+    if (exitIcon) exitIcon.classList.toggle("hidden", !enable);
+
+    try {
+      if (enable && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else if (!enable && !state.isKioskFullscreen && document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch {
+      /* ignore fullscreen API restrictions */
+    }
+  }
+
   // 메인화면 전체화면 아이콘 버튼 토글 (해제 시 비밀번호 확인)
   document.getElementById("fullscreenToggleBtn").addEventListener("click", () => {
     if (!state.isKioskFullscreen) {
       setKioskFullscreen(true);
     } else {
       openPasswordModal("exitFullscreen", "전체화면 해제 비밀번호 확인");
+    }
+  });
+
+  // 실시간 현황판만 전체화면 아이콘 버튼 토글 (해제 시 비밀번호 확인)
+  document.getElementById("dashboardFullscreenToggleBtn")?.addEventListener("click", () => {
+    if (!state.isDashboardFullscreen) {
+      setDashboardFullscreen(true);
+    } else {
+      openPasswordModal("exitDashboardFullscreen", "현황판 전체화면 해제 비밀번호 확인");
     }
   });
 
@@ -1951,6 +1990,8 @@ function bindEvents() {
       closeModal("passwordModal");
       if (action === "exitFullscreen") {
         setKioskFullscreen(false);
+      } else if (action === "exitDashboardFullscreen") {
+        setDashboardFullscreen(false);
       } else {
         state.adminUnlocked = true;
         switchView("admin");
