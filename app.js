@@ -1219,8 +1219,9 @@ function renderMainView() {
         .map(
           (t) => `
           <li class="ticket-mini-item ${t.isUrgent ? "urgent" : ""}">
-            <span>${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
-            <span>${escapeHtml(t.buttonName)}</span>
+            <span class="ticket-mini-left">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
+            <span class="ticket-mini-center">${escapeHtml(t.buttonName)}</span>
+            <span class="ticket-mini-right ticket-qty-autofit">${escapeHtml(t.quantity || "-")}</span>
           </li>`
         )
         .join("")
@@ -1232,13 +1233,29 @@ function renderMainView() {
         .map(
           (t) => `
           <li class="ticket-mini-item ${t.isUrgent ? "urgent" : ""}">
-            <span>${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
-            <span>${escapeHtml(t.buttonName)}</span>
-            <strong>${escapeHtml(t.responderName || "담당자")}</strong>
+            <span class="ticket-mini-left">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
+            <span class="ticket-mini-center">${escapeHtml(t.buttonName)}</span>
+            <strong class="ticket-mini-right">${escapeHtml(t.responderName || "담당자")}</strong>
           </li>`
         )
         .join("")
     : `<li class="empty-state">접수 중인 요청이 없습니다.</li>`;
+
+  autoFitMiniQtyText();
+}
+
+function autoFitMiniQtyText() {
+  document.querySelectorAll("#mainWaitingList .ticket-qty-autofit").forEach((el) => {
+    const basePx = 13.76; // 0.86rem
+    const minPx = 8.5;
+    el.style.fontSize = `${basePx}px`;
+    if (el.clientWidth <= 0) return;
+    let size = basePx;
+    while (el.scrollWidth > el.clientWidth && size > minPx) {
+      size = Math.max(minPx, size - 0.5);
+      el.style.fontSize = `${size}px`;
+    }
+  });
 }
 
 function renderPhoneDisplay(phone) {
@@ -2313,6 +2330,10 @@ function startKioskKeepAlive() {
 
   window.addEventListener("pageshow", () => {
     refreshActiveTicketsNow();
+  });
+
+  window.addEventListener("resize", () => {
+    autoFitMiniQtyText();
   });
 
   window.addEventListener("focus", () => {
