@@ -1818,6 +1818,11 @@ function bindEvents() {
   document.getElementById("kioskButtonGrid").addEventListener("click", (e) => {
     const btnEl = e.target.closest("[data-request-btn]");
     if (!btnEl) return;
+    if (!state.personal.locked || !(state.personal.name || "").trim()) {
+      showToast("개인설정에서 담당자 등록을 먼저 확정한 후 번호표를 발급할 수 있습니다.", "warn");
+      switchView("personal");
+      return;
+    }
     const pauseStatus = isKioskPausedNow();
     if (pauseStatus.paused) {
       showToast(pauseStatus.notice, "warn");
@@ -1879,6 +1884,12 @@ function bindEvents() {
   // 요청 폼 제출
   document.getElementById("requestForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!state.personal.locked || !(state.personal.name || "").trim()) {
+      closeModal("requestModal");
+      showToast("개인설정에서 담당자 등록을 먼저 확정한 후 번호표를 발급할 수 있습니다.", "warn");
+      switchView("personal");
+      return;
+    }
     const pauseStatus = isKioskPausedNow();
     if (pauseStatus.paused) {
       closeModal("requestModal");
