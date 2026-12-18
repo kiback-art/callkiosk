@@ -1,7 +1,7 @@
 /* ============================================================================
  * 초경량 통합 PWA Service Worker (외부 스크립트 없는 순수 Web Push + 오프라인 셸 캐싱)
  * ============================================================================ */
-const CACHE_NAME = "material-kiosk-v13";
+const CACHE_NAME = "material-kiosk-v14";
 const APP_SHELL = [
   "./",
   "./index.html",

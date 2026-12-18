@@ -472,6 +472,30 @@ body {
   line-height: 1.2;
 }
 
+.ticket-mini-responder {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  line-height: 1.2;
+}
+
+.ticket-mini-phone {
+  font-size: clamp(0.64rem, 2.5vw, 0.76rem);
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ticket-mini-phone .phone-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.ticket-mini-phone .phone-link:hover {
+  text-decoration: underline;
+}
+
 .ticket-no {
   font-weight: 800;
   font-size: 0.95rem;

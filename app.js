@@ -1230,14 +1230,21 @@ function renderMainView() {
   const actListEl = document.getElementById("mainActiveList");
   actListEl.innerHTML = active.length
     ? active
-        .map(
-          (t) => `
+        .map((t) => {
+          const staffMatch = state.staff.find((s) => s.name === t.responderName);
+          const phoneHtml = staffMatch && (staffMatch.phone || "").trim()
+            ? `<span class="ticket-mini-phone">${renderPhoneDisplay(staffMatch.phone)}</span>`
+            : "";
+          return `
           <li class="ticket-mini-item ${t.isUrgent ? "urgent" : ""}">
             <span class="ticket-mini-left">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
             <span class="ticket-mini-center">${escapeHtml(t.buttonName)}</span>
-            <strong class="ticket-mini-right">${escapeHtml(t.responderName || "담당자")}</strong>
-          </li>`
-        )
+            <span class="ticket-mini-right ticket-mini-responder">
+              <strong>${escapeHtml(t.responderName || "담당자")}</strong>
+              ${phoneHtml}
+            </span>
+          </li>`;
+        })
         .join("")
     : `<li class="empty-state">접수 중인 요청이 없습니다.</li>`;
 
