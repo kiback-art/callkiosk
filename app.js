@@ -640,9 +640,12 @@ async function respondToTicket(ticketId) {
         if (data.status !== "대기중") {
           throw new Error(`이미 '${data.status}' 상태입니다. (응대자: ${data.responderName || "-"})`);
         }
+        const responderStaff = state.staff.find((s) => (s.name || "").trim() === responderName);
+        const responderPhone = (responderStaff?.phone || state.personal.phone || "").trim();
         tx.update(ref, {
           status: "접수중",
           responderName,
+          responderPhone,
           acceptedAt: now
         });
       });
@@ -659,8 +662,10 @@ async function respondToTicket(ticketId) {
     showToast("이미 다른 담당자가 응대 중인 건입니다.", "danger");
     return;
   }
+  const demoResponderStaff = state.staff.find((s) => (s.name || "").trim() === responderName);
   target.status = "접수중";
   target.responderName = responderName;
+  target.responderPhone = (demoResponderStaff?.phone || state.personal.phone || "").trim();
   target.acceptedAt = now;
   persistDemoState();
   renderAll();
@@ -718,6 +723,7 @@ async function assignTicket(ticketId, targetStaffId) {
           tx.update(ref, {
             status: "접수중",
             responderName: targetStaff.name,
+            responderPhone: (targetStaff.phone || "").trim(),
             acceptedAt: now,
             assignedByName: assignerName
           });
@@ -736,6 +742,7 @@ async function assignTicket(ticketId, targetStaffId) {
     }
     target.status = "접수중";
     target.responderName = targetStaff.name;
+    target.responderPhone = (targetStaff.phone || "").trim();
     target.acceptedAt = now;
     target.assignedByName = assignerName;
     persistDemoState();
@@ -1316,12 +1323,14 @@ function renderMainView() {
   actListEl.innerHTML = active.length
     ? active
         .map((t) => {
-          const staffMatch = state.staff.find((s) => s.name === t.responderName);
-          const phoneHtml = staffMatch && (staffMatch.phone || "").trim()
-            ? `<span class="ticket-mini-phone">${renderPhoneDisplay(staffMatch.phone)}</span>`
+          const cleanResponder = (t.responderName || "").trim();
+          const staffMatch = state.staff.find((s) => (s.name || "").trim() === cleanResponder);
+          const responderPhone = (staffMatch?.phone || t.responderPhone || "").trim();
+          const phoneHtml = responderPhone
+            ? `<span class="ticket-mini-phone">${renderPhoneDisplay(responderPhone)}</span>`
             : "";
           return `
-          <li class="ticket-mini-item ${t.isUrgent ? "urgent" : ""}">
+          <li class="ticket-mini-item active-item ${t.isUrgent ? "urgent" : ""}">
             <span class="ticket-mini-left">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
             <span class="ticket-mini-center">${escapeHtml(t.buttonName)}</span>
             <span class="ticket-mini-right ticket-mini-responder">
