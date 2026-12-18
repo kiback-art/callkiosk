@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   dashboardTitle: "실시간 현황판",
   dashboardSubtitle: "호출 번호와 담당자 연락처를 확인하세요.",
   assignButtonEnabled: false,
+  autoCompleteOnNext: true,
   promptTitle: "수령하실 자재 구분을 선택하세요",
   promptSubtitle: "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
   phoneHintText: "전화번호 입력시 빠른 출고가 가능합니다",
@@ -290,6 +291,7 @@ async function dispatchLocalOrPushNotification(title, body, tag = "kiosk") {
  * ============================================================================ */
 let initDataLayerPromise = null;
 const pendingTicketActions = new Set();
+let isIssuingTicket = false;
 let lastTicketRefreshAt = 0;
 
 async function initDataLayer() {
@@ -982,6 +984,7 @@ let lastResolvedActiveKey = null;
 
 function getResolvedTickets(sourceTickets = state.tickets, now = Date.now()) {
   const autoCompleteMs = Math.max(1, Number(state.settings.autoCompleteMinutes) || 5) * 60 * 1000;
+  const autoCompleteOnNext = state.settings.autoCompleteOnNext !== false;
   const latestAcceptedByResponder = new Map();
 
   for (const t of sourceTickets) {
@@ -999,7 +1002,7 @@ function getResolvedTickets(sourceTickets = state.tickets, now = Date.now()) {
     const acc = t.acceptedAt || t.createdAt;
     const expireAt = acc + autoCompleteMs;
     const latestForWorker = t.responderName ? latestAcceptedByResponder.get(t.responderName) : null;
-    const superseded = latestForWorker && latestForWorker.id !== t.id && latestForWorker.acc > acc;
+    const superseded = autoCompleteOnNext && latestForWorker && latestForWorker.id !== t.id && latestForWorker.acc > acc;
     const timedOut = now - acc >= autoCompleteMs;
 
     if (superseded || timedOut) {
@@ -1525,6 +1528,8 @@ function renderAdminView() {
   if (cfgDashSubEl) cfgDashSubEl.value = cfg.dashboardSubtitle ?? "";
   const cfgAssignEl = document.getElementById("cfgAssignButtonEnabled");
   if (cfgAssignEl) cfgAssignEl.value = cfg.assignButtonEnabled ? "on" : "off";
+  const cfgAutoNextEl = document.getElementById("cfgAutoCompleteOnNext");
+  if (cfgAutoNextEl) cfgAutoNextEl.value = cfg.autoCompleteOnNext === false ? "off" : "on";
   document.getElementById("cfgPromptTitle").value = cfg.promptTitle;
   document.getElementById("cfgPromptSubtitle").value = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
   document.getElementById("cfgPhoneHintText").value = cfg.phoneHintText || DEFAULT_SETTINGS.phoneHintText;
@@ -1910,6 +1915,7 @@ function bindEvents() {
 
   // 메인화면 버튼 클릭 -> 요청 팝업 (수량 버튼 렌더링 및 첫 번째 버튼 기본 선택)
   document.getElementById("kioskButtonGrid").addEventListener("click", (e) => {
+    if (isIssuingTicket) return;
     const btnEl = e.target.closest("[data-request-btn]");
     if (!btnEl) return;
     if (!state.personal.locked || !(state.personal.name || "").trim()) {
@@ -1942,6 +1948,12 @@ function bindEvents() {
     tenkey.classList.add(`tenkey-${state.settings.tenkeySize || "md"}`);
     document.getElementById("reqIsUrgent").checked = false;
     updateRequestModalGroupDisplay();
+    const reqSubmitBtn = document.querySelector('#requestForm button[type="submit"]');
+    if (reqSubmitBtn) {
+      if (!reqSubmitBtn.dataset.origText) reqSubmitBtn.dataset.origText = reqSubmitBtn.textContent;
+      reqSubmitBtn.disabled = false;
+      reqSubmitBtn.textContent = reqSubmitBtn.dataset.origText;
+    }
     document.getElementById("requestModal").classList.remove("hidden");
   });
 
@@ -1978,6 +1990,7 @@ function bindEvents() {
   // 요청 폼 제출
   document.getElementById("requestForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (isIssuingTicket) return;
     if (!state.personal.locked || !(state.personal.name || "").trim()) {
       closeModal("requestModal");
       showToast("개인설정에서 담당자 등록을 먼저 확정한 후 번호표를 발급할 수 있습니다.", "warn");
@@ -1999,12 +2012,48 @@ function bindEvents() {
       return;
     }
     const isUrgent = document.getElementById("reqIsUrgent").checked;
-    const ticket = await createTicket({ buttonId, quantity, phone, isUrgent });
-    closeModal("requestModal");
-    if (ticket) {
-      document.getElementById("issuedNumberDisplay").textContent = ticket.ticketNumber;
-      document.getElementById("issuedDetailText").textContent = `${ticket.buttonName} · 수량 ${ticket.quantity}`;
-      document.getElementById("ticketIssuedModal").classList.remove("hidden");
+    const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
+    const origText = submitBtn ? (submitBtn.dataset.origText || submitBtn.textContent) : "";
+    if (submitBtn) {
+      submitBtn.dataset.origText = origText;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "발급 중...";
+    }
+
+    isIssuingTicket = true;
+    let slowTimer = null;
+    try {
+      if (state.isFirebase) {
+        if (!fb || !initialSnapshotDone) {
+          showLoadingOverlay("번호표 발급 중입니다...", 4500, true);
+        } else {
+          slowTimer = setTimeout(() => showLoadingOverlay("번호표 발급 중입니다...", 4500, true), 350);
+        }
+        const ready = await ensureFirebaseReady();
+        if (!ready) {
+          showToast("서버에 연결 중입니다. 잠시 후 다시 시도해 주세요.", "warn");
+          return;
+        }
+      }
+
+      const ticket = await createTicket({ buttonId, quantity, phone, isUrgent });
+      closeModal("requestModal");
+      if (ticket) {
+        document.getElementById("issuedNumberDisplay").textContent = ticket.ticketNumber;
+        document.getElementById("issuedDetailText").textContent = `${ticket.buttonName} · 수량 ${ticket.quantity}`;
+        document.getElementById("ticketIssuedModal").classList.remove("hidden");
+      }
+    } catch (err) {
+      console.error("번호표 발급 오류:", err);
+      showToast(err.message || "번호표 발급에 실패했습니다. 네트워크를 확인해 주세요.", "danger");
+    } finally {
+      if (slowTimer) clearTimeout(slowTimer);
+      if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = origText;
+      }
+      isIssuingTicket = false;
     }
   });
 
@@ -2332,6 +2381,7 @@ function bindEvents() {
       dashboardTitle: document.getElementById("cfgDashboardTitle").value.trim() || "실시간 현황판",
       dashboardSubtitle: (document.getElementById("cfgDashboardSubtitle")?.value || "").trim(),
       assignButtonEnabled: document.getElementById("cfgAssignButtonEnabled")?.value === "on",
+      autoCompleteOnNext: document.getElementById("cfgAutoCompleteOnNext")?.value !== "off",
       promptTitle: document.getElementById("cfgPromptTitle").value.trim() || "수령하실 자재 구분을 선택하세요",
       promptSubtitle: document.getElementById("cfgPromptSubtitle").value.trim() || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
       phoneHintText: document.getElementById("cfgPhoneHintText").value.trim() || DEFAULT_SETTINGS.phoneHintText,
