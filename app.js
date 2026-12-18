@@ -292,6 +292,8 @@ async function dispatchLocalOrPushNotification(title, body, tag = "kiosk") {
 let initDataLayerPromise = null;
 const pendingTicketActions = new Set();
 let isIssuingTicket = false;
+let requestModalIssued = true;
+let currentRequestModalToken = "";
 let lastTicketRefreshAt = 0;
 
 async function initDataLayer() {
@@ -549,12 +551,12 @@ async function allocateFirebaseTicketNumber() {
   return `A-${String(nextSeq).padStart(3, "0")}`;
 }
 
-async function createTicket({ buttonId, quantity, phone, isUrgent = false }) {
+async function createTicket({ buttonId, quantity, phone, isUrgent = false, ticketId: fixedTicketId = "" }) {
   const btn = state.settings.buttons.find((b) => b.id === buttonId);
   if (!btn) return null;
 
   const targetGroupId = isUrgent ? (btn.urgentGroupId || btn.groupId) : btn.groupId;
-  const ticketId = `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const ticketId = fixedTicketId || `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const ticketNumber = (state.isFirebase && fb)
     ? await allocateFirebaseTicketNumber()
     : generateNextTicketNumber();
@@ -1694,7 +1696,14 @@ function switchView(viewName) {
 }
 
 function closeModal(id) {
-  document.getElementById(id)?.classList.add("hidden");
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.add("hidden");
+  if (id === "requestModal") {
+    requestModalIssued = true;
+    currentRequestModalToken = "";
+    el.dataset.modalToken = "";
+  }
 }
 
 /* ============================================================================
@@ -1948,13 +1957,18 @@ function bindEvents() {
     tenkey.classList.add(`tenkey-${state.settings.tenkeySize || "md"}`);
     document.getElementById("reqIsUrgent").checked = false;
     updateRequestModalGroupDisplay();
+    currentRequestModalToken = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    requestModalIssued = false;
+    const reqModalEl = document.getElementById("requestModal");
+    reqModalEl.dataset.modalToken = currentRequestModalToken;
     const reqSubmitBtn = document.querySelector('#requestForm button[type="submit"]');
     if (reqSubmitBtn) {
       if (!reqSubmitBtn.dataset.origText) reqSubmitBtn.dataset.origText = reqSubmitBtn.textContent;
       reqSubmitBtn.disabled = false;
+      reqSubmitBtn.style.pointerEvents = "";
       reqSubmitBtn.textContent = reqSubmitBtn.dataset.origText;
     }
-    document.getElementById("requestModal").classList.remove("hidden");
+    reqModalEl.classList.remove("hidden");
   });
 
   document.getElementById("reqQuantityButtons").addEventListener("click", (e) => {
@@ -1987,10 +2001,14 @@ function bindEvents() {
     input.value = formatKoreanPhoneDigits(digits);
   });
 
-  // 요청 폼 제출
+  // 요청 폼 제출 (팝업 1개당 절대 1회만 발급)
   document.getElementById("requestForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (isIssuingTicket) return;
+    const modalEl = document.getElementById("requestModal");
+    if (!modalEl || modalEl.classList.contains("hidden")) return;
+    if (isIssuingTicket || requestModalIssued) return;
+    const activeToken = modalEl.dataset.modalToken || currentRequestModalToken;
+    if (!activeToken) return;
     if (!state.personal.locked || !(state.personal.name || "").trim()) {
       closeModal("requestModal");
       showToast("개인설정에서 담당자 등록을 먼저 확정한 후 번호표를 발급할 수 있습니다.", "warn");
@@ -2013,14 +2031,18 @@ function bindEvents() {
     }
     const isUrgent = document.getElementById("reqIsUrgent").checked;
     const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
+    if (submitBtn && submitBtn.disabled) return;
     const origText = submitBtn ? (submitBtn.dataset.origText || submitBtn.textContent) : "";
     if (submitBtn) {
       submitBtn.dataset.origText = origText;
       submitBtn.disabled = true;
+      submitBtn.style.pointerEvents = "none";
       submitBtn.textContent = "발급 중...";
     }
 
     isIssuingTicket = true;
+    requestModalIssued = true;
+    let createAttempted = false;
     let slowTimer = null;
     try {
       if (state.isFirebase) {
@@ -2031,12 +2053,25 @@ function bindEvents() {
         }
         const ready = await ensureFirebaseReady();
         if (!ready) {
+          requestModalIssued = false;
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.style.pointerEvents = "";
+            submitBtn.textContent = origText;
+          }
           showToast("서버에 연결 중입니다. 잠시 후 다시 시도해 주세요.", "warn");
           return;
         }
       }
 
-      const ticket = await createTicket({ buttonId, quantity, phone, isUrgent });
+      createAttempted = true;
+      const ticket = await createTicket({
+        buttonId,
+        quantity,
+        phone,
+        isUrgent,
+        ticketId: `tkt_${activeToken}`
+      });
       closeModal("requestModal");
       if (ticket) {
         document.getElementById("issuedNumberDisplay").textContent = ticket.ticketNumber;
@@ -2045,14 +2080,20 @@ function bindEvents() {
       }
     } catch (err) {
       console.error("번호표 발급 오류:", err);
+      if (createAttempted) {
+        closeModal("requestModal");
+      } else {
+        requestModalIssued = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.style.pointerEvents = "";
+          submitBtn.textContent = origText;
+        }
+      }
       showToast(err.message || "번호표 발급에 실패했습니다. 네트워크를 확인해 주세요.", "danger");
     } finally {
       if (slowTimer) clearTimeout(slowTimer);
       if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = origText;
-      }
       isIssuingTicket = false;
     }
   });
@@ -2634,4 +2675,7 @@ async function bootstrap() {
   startKioskKeepAlive();
 }
 
-bootstrap();
+if (!window.__kioskAppBootstrapped) {
+  window.__kioskAppBootstrapped = true;
+  bootstrap();
+}
