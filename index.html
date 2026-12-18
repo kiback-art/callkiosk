@@ -103,6 +103,7 @@
                 </button>
               </div>
             </div>
+            <p id="dashboardSubtitle" class="muted dashboard-subtitle"></p>
 
             <div class="dashboard-lists">
               <div class="dash-col">
@@ -217,6 +218,10 @@
                 <span>메인 보조 안내 문구</span>
                 <input type="text" id="cfgPromptSubtitle" />
               </label>
+              <label class="form-field">
+                <span>실시간 현황판 보조 안내 문구</span>
+                <input type="text" id="cfgDashboardSubtitle" placeholder="비워두면 표시되지 않습니다." />
+              </label>
               <label class="form-field" style="grid-column: 1 / -1;">
                 <span>출고 요청 수량 버튼 텍스트 (쉼표로 구분)</span>
                 <input type="text" id="cfgQuantityOptions" placeholder="예: 1개, 2개, 3개, 5개, 10개 이상" />
@@ -290,6 +295,13 @@
               <label class="form-field">
                 <span>응대 후 자동완료 시간 (분)</span>
                 <input type="number" id="cfgAutoCompleteMinutes" min="1" max="120" />
+              </label>
+              <label class="form-field">
+                <span>그룹화면 '지정' 버튼 표시</span>
+                <select id="cfgAssignButtonEnabled">
+                  <option value="off">OFF (숨김)</option>
+                  <option value="on">ON (표시)</option>
+                </select>
               </label>
               <label class="form-field" style="grid-column: 1 / -1;">
                 <span>알림 소리 종류 (5종)</span>
@@ -477,6 +489,30 @@
         <div class="modal-actions">
           <button type="button" class="btn-secondary" data-close-modal="transferModal">취소</button>
           <button type="submit" class="btn-primary">이관하기</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 대기 티켓 그룹 담당자 지정 모달 -->
+  <div id="assignModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>담당자 지정 응대</h3>
+        <button type="button" class="btn-close-sm" data-close-modal="assignModal">✕</button>
+      </div>
+      <form id="assignForm" class="form-stack">
+        <input type="hidden" id="assignTicketId" />
+        <div class="selected-btn-summary">
+          대상 번호표: <strong id="assignTicketInfo">-</strong>
+        </div>
+        <label class="form-field">
+          <span>배정 담당자 선택 <strong class="req">*</strong></span>
+          <select id="assignTargetStaff" required></select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" data-close-modal="assignModal">취소</button>
+          <button type="submit" class="btn-primary">지정하기</button>
         </div>
       </form>
     </div>

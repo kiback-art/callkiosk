@@ -23,6 +23,8 @@ const DEFAULT_STAFF = [
 
 const DEFAULT_SETTINGS = {
   dashboardTitle: "실시간 현황판",
+  dashboardSubtitle: "호출 번호와 담당자 연락처를 확인하세요.",
+  assignButtonEnabled: false,
   promptTitle: "수령하실 자재 구분을 선택하세요",
   promptSubtitle: "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
   phoneHintText: "전화번호 입력시 빠른 출고가 가능합니다",
@@ -666,6 +668,82 @@ async function respondToTicket(ticketId) {
   }
 }
 
+async function assignTicket(ticketId, targetStaffId) {
+  const assignerName = (state.personal.name || "").trim();
+  if (!state.personal.locked || !assignerName) {
+    showToast("개인설정에서 담당자 등록을 먼저 확정한 후 지정할 수 있습니다.", "warn");
+    switchView("personal");
+    return;
+  }
+  const targetStaff = state.staff.find((s) => s.id === targetStaffId);
+  if (!targetStaff) {
+    showToast("지정할 담당자를 찾을 수 없습니다.", "warn");
+    return;
+  }
+
+  if (pendingTicketActions.has(ticketId)) return;
+  pendingTicketActions.add(ticketId);
+  let slowTimer = null;
+  try {
+    if (state.isFirebase) {
+      if (!fb || !initialSnapshotDone) {
+        showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
+      } else {
+        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 350);
+      }
+      const ready = await ensureFirebaseReady();
+      if (!ready) {
+        if (slowTimer) clearTimeout(slowTimer);
+        hideLoadingOverlay();
+        showToast("서버에 연결 중입니다. 잠시 후 다시 눌러주세요.", "warn");
+        return;
+      }
+    }
+
+    const now = Date.now();
+    if (state.isFirebase && fb) {
+      try {
+        await fb.runTransaction(fb.db, async (tx) => {
+          const ref = fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error("요청 건을 찾을 수 없습니다.");
+          const data = snap.data();
+          if (data.status !== "대기중") {
+            throw new Error(`이미 '${data.status}' 상태입니다. (응대자: ${data.responderName || "-"})`);
+          }
+          tx.update(ref, {
+            status: "접수중",
+            responderName: targetStaff.name,
+            acceptedAt: now,
+            assignedByName: assignerName
+          });
+        });
+        showToast(`${targetStaff.name} 님에게 지정되었습니다.`, "success");
+      } catch (err) {
+        showToast(err.message || "담당자 지정에 실패했습니다.", "danger");
+      }
+      return;
+    }
+
+    const target = state.tickets.find((t) => t.id === ticketId);
+    if (!target || target.status !== "대기중") {
+      showToast("대기중인 요청만 지정할 수 있습니다.", "danger");
+      return;
+    }
+    target.status = "접수중";
+    target.responderName = targetStaff.name;
+    target.acceptedAt = now;
+    target.assignedByName = assignerName;
+    persistDemoState();
+    renderAll();
+    showToast(`${target.ticketNumber} → ${targetStaff.name} 지정 완료`, "success");
+  } finally {
+    if (slowTimer) clearTimeout(slowTimer);
+    if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
+    pendingTicketActions.delete(ticketId);
+  }
+}
+
 async function transferTicket(ticketId, targetButtonId) {
   const targetBtn = state.settings.buttons.find((b) => b.id === targetButtonId);
   if (!targetBtn) {
@@ -1166,6 +1244,8 @@ function renderMainView() {
   document.getElementById("kioskPromptTitle").textContent = cfg.promptTitle;
   document.getElementById("kioskPromptSubtitle").textContent = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
   document.getElementById("dashboardTitle").textContent = cfg.dashboardTitle;
+  const dashSubEl = document.getElementById("dashboardSubtitle");
+  if (dashSubEl) dashSubEl.textContent = (cfg.dashboardSubtitle || "").trim();
   document.getElementById("labelWaitingCount").textContent = cfg.waitingLabel;
   document.getElementById("labelActiveCount").textContent = cfg.activeLabel;
   document.getElementById("labelWaitingList").textContent = `${cfg.waitingLabel} 리스트`;
@@ -1370,6 +1450,7 @@ function renderGroupView() {
               </div>
               <div class="ticket-actions">
                 <button type="button" class="btn-primary" data-respond-id="${escapeHtml(t.id)}">응대</button>
+                ${state.settings.assignButtonEnabled ? `<button type="button" class="btn-secondary" data-assign-id="${escapeHtml(t.id)}">지정</button>` : ""}
                 <button type="button" class="btn-secondary" data-transfer-id="${escapeHtml(t.id)}">이관</button>
               </div>
             </div>
@@ -1388,8 +1469,9 @@ function renderGroupView() {
                 <span class="ticket-no">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
                 <span class="badge-timer" data-timer-ts="${baseTs}">${formatElapsed(now - baseTs)}</span>
               </div>
-              <div class="ticket-meta">
+              <div class="ticket-meta ticket-meta-grid">
                 <span>응대자: <strong>${escapeHtml(t.responderName)}</strong></span>
+                <span>${t.assignedByName ? `지정자: <strong>${escapeHtml(t.assignedByName)}</strong>` : ""}</span>
                 <span>수량: <strong>${escapeHtml(t.quantity)}</strong></span>
                 <span>연락처: ${renderPhoneDisplay(t.phone)}</span>
               </div>
@@ -1412,8 +1494,9 @@ function renderGroupView() {
               <span class="ticket-no">${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
               <span class="pill">${escapeHtml(t.status)}</span>
             </div>
-            <div class="ticket-meta">
+            <div class="ticket-meta ticket-meta-grid">
               <span>응대자: ${escapeHtml(t.responderName || "-")}</span>
+              <span>${t.assignedByName ? `지정자: ${escapeHtml(t.assignedByName)}` : ""}</span>
               <span>수량: ${escapeHtml(t.quantity)}</span>
               <span>연락처: ${renderPhoneDisplay(t.phone)}</span>
             </div>
@@ -1438,6 +1521,10 @@ function renderAdminView() {
   if (startEl && !startEl.value) startEl.value = toLocalDateStr();
   if (endEl && !endEl.value) endEl.value = toLocalDateStr();
   document.getElementById("cfgDashboardTitle").value = cfg.dashboardTitle;
+  const cfgDashSubEl = document.getElementById("cfgDashboardSubtitle");
+  if (cfgDashSubEl) cfgDashSubEl.value = cfg.dashboardSubtitle ?? "";
+  const cfgAssignEl = document.getElementById("cfgAssignButtonEnabled");
+  if (cfgAssignEl) cfgAssignEl.value = cfg.assignButtonEnabled ? "on" : "off";
   document.getElementById("cfgPromptTitle").value = cfg.promptTitle;
   document.getElementById("cfgPromptSubtitle").value = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
   document.getElementById("cfgPhoneHintText").value = cfg.phoneHintText || DEFAULT_SETTINGS.phoneHintText;
@@ -1953,6 +2040,42 @@ function bindEvents() {
     renderGroupView();
   });
 
+  function openAssignModal(ticketId) {
+    if (!state.personal.locked || !(state.personal.name || "").trim()) {
+      showToast("개인설정에서 담당자 등록을 먼저 확정한 후 지정할 수 있습니다.", "warn");
+      switchView("personal");
+      return;
+    }
+    const ticket = state.tickets.find((t) => t.id === ticketId);
+    if (!ticket || ticket.status !== "대기중") {
+      showToast("대기중인 요청만 지정할 수 있습니다.", "warn");
+      return;
+    }
+    const group = state.groups.find((g) => g.id === ticket.groupId);
+    const assignedIds = new Set(group?.staffIds || []);
+    const candidates = state.staff.filter((s) => assignedIds.has(s.id));
+    if (!candidates.length) {
+      showToast("이 그룹에 배정된 담당자가 없습니다.", "warn");
+      return;
+    }
+
+    document.getElementById("assignTicketId").value = ticket.id;
+    document.getElementById("assignTicketInfo").textContent = `${ticket.isUrgent ? "[긴급] " : ""}${ticket.ticketNumber} · ${ticket.buttonName}`;
+    const sel = document.getElementById("assignTargetStaff");
+    sel.innerHTML = candidates
+      .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}${s.role ? ` (${escapeHtml(s.role)})` : ""}</option>`)
+      .join("");
+    document.getElementById("assignModal").classList.remove("hidden");
+  }
+
+  document.getElementById("assignForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const tid = document.getElementById("assignTicketId").value;
+    const targetStaffId = document.getElementById("assignTargetStaff").value;
+    closeModal("assignModal");
+    await assignTicket(tid, targetStaffId);
+  });
+
   function openTransferModal(ticketId) {
     const ticket = state.tickets.find((t) => t.id === ticketId);
     if (!ticket || ticket.status !== "대기중") {
@@ -1987,6 +2110,9 @@ function bindEvents() {
   document.getElementById("view-group").addEventListener("click", (e) => {
     const respBtn = e.target.closest("[data-respond-id]");
     if (respBtn) return respondToTicket(respBtn.dataset.respondId);
+
+    const assignBtn = e.target.closest("[data-assign-id]");
+    if (assignBtn) return openAssignModal(assignBtn.dataset.assignId);
 
     const transferBtn = e.target.closest("[data-transfer-id]");
     if (transferBtn) return openTransferModal(transferBtn.dataset.transferId);
@@ -2204,6 +2330,8 @@ function bindEvents() {
 
     const newSettings = {
       dashboardTitle: document.getElementById("cfgDashboardTitle").value.trim() || "실시간 현황판",
+      dashboardSubtitle: (document.getElementById("cfgDashboardSubtitle")?.value || "").trim(),
+      assignButtonEnabled: document.getElementById("cfgAssignButtonEnabled")?.value === "on",
       promptTitle: document.getElementById("cfgPromptTitle").value.trim() || "수령하실 자재 구분을 선택하세요",
       promptSubtitle: document.getElementById("cfgPromptSubtitle").value.trim() || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
       phoneHintText: document.getElementById("cfgPhoneHintText").value.trim() || DEFAULT_SETTINGS.phoneHintText,

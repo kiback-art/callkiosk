@@ -592,6 +592,20 @@ body {
   margin-bottom: 10px;
 }
 
+.ticket-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+  align-items: center;
+}
+
+.ticket-meta-grid > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ticket-actions {
   display: flex;
   flex-wrap: wrap;
@@ -953,6 +967,16 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   align-items: center;
   gap: 6px;
   flex-wrap: nowrap;
+  margin-bottom: 4px;
+}
+
+.dashboard-subtitle {
+  margin: 0 0 14px;
+}
+
+.dashboard-subtitle:empty {
+  display: none;
+  margin: 0;
 }
 
 #dashboardTitle {
