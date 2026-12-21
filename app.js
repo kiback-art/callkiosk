@@ -310,7 +310,7 @@ async function initDataLayer() {
         let db;
         try {
           db = fsMod.initializeFirestore(app, {
-            experimentalForceLongPolling: true
+            experimentalAutoDetectLongPolling: true
           });
         } catch {
           db = fsMod.getFirestore(app);
@@ -352,8 +352,11 @@ async function refreshActiveTicketsNow(force = false) {
   if (!force && now - lastTicketRefreshAt < 2000) return;
   lastTicketRefreshAt = now;
   try {
-    if (fb.enableNetwork) {
-      await fb.enableNetwork(fb.db).catch(() => {});
+    if (fb.enableNetwork && (!initialSnapshotDone || navigator.onLine === false)) {
+      await Promise.race([
+        fb.enableNetwork(fb.db).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 1500))
+      ]);
     }
     const q = fb.query(
       fb.collection(fb.db, COLLECTIONS.TICKETS),
@@ -641,7 +644,7 @@ async function respondToTicket(ticketId) {
       if (!fb || !initialSnapshotDone) {
         showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
       } else {
-        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 350);
+        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 1500);
       }
       const ready = await ensureFirebaseReady();
       if (!ready) {
@@ -723,7 +726,7 @@ async function assignTicket(ticketId, targetStaffId) {
       if (!fb || !initialSnapshotDone) {
         showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
       } else {
-        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 350);
+        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 1500);
       }
       const ready = await ensureFirebaseReady();
       if (!ready) {
@@ -794,7 +797,7 @@ async function transferTicket(ticketId, targetButtonId) {
       if (!fb || !initialSnapshotDone) {
         showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
       } else {
-        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 350);
+        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 1500);
       }
       const ready = await ensureFirebaseReady();
       if (!ready) {
@@ -882,7 +885,7 @@ async function updateTicketStatus(ticketId, nextStatus) {
       if (!fb || !initialSnapshotDone) {
         showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
       } else {
-        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 350);
+        slowTimer = setTimeout(() => showLoadingOverlay("처리 중입니다...", 4500, false), 1500);
       }
       const ready = await ensureFirebaseReady();
       if (!ready) {
@@ -2083,7 +2086,7 @@ function bindEvents() {
         if (!fb || !initialSnapshotDone) {
           showLoadingOverlay("번호표 발급 중입니다...", 10000, true);
         } else {
-          slowTimer = setTimeout(() => showLoadingOverlay("번호표 발급 중입니다...", 10000, true), 500);
+          slowTimer = setTimeout(() => showLoadingOverlay("번호표 발급 중입니다...", 10000, true), 1500);
         }
         const ready = await ensureFirebaseReady();
         if (!ready) {
