@@ -307,7 +307,14 @@ async function initDataLayer() {
           import("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js")
         ]);
         const app = appMod.initializeApp(FIREBASE_CONFIG);
-        const db = fsMod.getFirestore(app);
+        let db;
+        try {
+          db = fsMod.initializeFirestore(app, {
+            experimentalForceLongPolling: true
+          });
+        } catch {
+          db = fsMod.getFirestore(app);
+        }
         fb = { ...fsMod, ...msgMod, app, db };
 
         subscribeFirebaseRealtime();
@@ -330,8 +337,11 @@ async function ensureFirebaseReady() {
     await initDataLayer();
   }
   if (!state.isFirebase || !fb) return false;
-  if (fb.enableNetwork) {
-    await fb.enableNetwork(fb.db).catch(() => {});
+  if (fb.enableNetwork && (!initialSnapshotDone || navigator.onLine === false)) {
+    await Promise.race([
+      fb.enableNetwork(fb.db).catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 2000))
+    ]);
   }
   return true;
 }
@@ -557,12 +567,9 @@ async function createTicket({ buttonId, quantity, phone, isUrgent = false, ticke
 
   const targetGroupId = isUrgent ? (btn.urgentGroupId || btn.groupId) : btn.groupId;
   const ticketId = fixedTicketId || `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const ticketNumber = (state.isFirebase && fb)
-    ? await allocateFirebaseTicketNumber()
-    : generateNextTicketNumber();
-  const ticket = {
+  const now = Date.now();
+  const baseTicket = {
     id: ticketId,
-    ticketNumber,
     buttonId: btn.id,
     buttonName: btn.label,
     groupId: targetGroupId,
@@ -571,14 +578,32 @@ async function createTicket({ buttonId, quantity, phone, isUrgent = false, ticke
     isUrgent: Boolean(isUrgent),
     status: "대기중",
     responderName: "",
-    createdAt: Date.now(),
+    createdAt: now,
     acceptedAt: null,
     completedAt: null
   };
 
+  let ticket;
   if (state.isFirebase && fb) {
-    await fb.setDoc(fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId), ticket);
+    const todayStr = toLocalDateStr();
+    const counterRef = fb.doc(fb.db, COLLECTIONS.SETTINGS, "daily_counter");
+    const ticketRef = fb.doc(fb.db, COLLECTIONS.TICKETS, ticketId);
+    ticket = await fb.runTransaction(fb.db, async (tx) => {
+      const existingSnap = await tx.get(ticketRef);
+      if (existingSnap.exists()) {
+        return { id: existingSnap.id, ...existingSnap.data() };
+      }
+      const counterSnap = await tx.get(counterRef);
+      const data = counterSnap.exists() ? counterSnap.data() : null;
+      const nextSeq = data && data.date === todayStr ? (Number(data.seq) || 0) + 1 : 1;
+      const ticketNumber = `A-${String(nextSeq).padStart(3, "0")}`;
+      const newTicket = { ...baseTicket, ticketNumber };
+      tx.set(counterRef, { date: todayStr, seq: nextSeq });
+      tx.set(ticketRef, newTicket);
+      return newTicket;
+    });
   } else {
+    ticket = { ...baseTicket, ticketNumber: generateNextTicketNumber() };
     state.tickets.unshift(ticket);
     knownWaitingRoutes.set(ticketId, `${ticket.groupId}|${ticket.buttonId}`);
     persistDemoState();
@@ -2056,9 +2081,9 @@ function bindEvents() {
     try {
       if (state.isFirebase) {
         if (!fb || !initialSnapshotDone) {
-          showLoadingOverlay("번호표 발급 중입니다...", 4500, true);
+          showLoadingOverlay("번호표 발급 중입니다...", 10000, true);
         } else {
-          slowTimer = setTimeout(() => showLoadingOverlay("번호표 발급 중입니다...", 4500, true), 350);
+          slowTimer = setTimeout(() => showLoadingOverlay("번호표 발급 중입니다...", 10000, true), 500);
         }
         const ready = await ensureFirebaseReady();
         if (!ready) {
