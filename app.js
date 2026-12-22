@@ -9,7 +9,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v28";
+const APP_VERSION = "v29";
 
 const DEFAULT_GROUPS = [
   { id: "grp_mech", name: "기계자재팀", staffIds: ["stf_1"] },
@@ -512,7 +512,26 @@ function getNotificationTitle(isUrgent) {
 }
 
 function handleTicketNotifications(nextTickets) {
+  const myStaffId = (state.personal.staffId || "").trim();
+  const myName = (state.personal.name || "").trim();
   for (const t of nextTickets) {
+    if (t.status === "접수중" && t.assignedByName && initialSnapshotDone && state.notifyEnabled) {
+      const isMe = (myStaffId && t.responderStaffId === myStaffId)
+        || (myName && (t.responderName || "").trim() === myName);
+      if (isMe) {
+        const assignKey = `assign-${t.id}`;
+        if (!hasAlertedKey(assignKey)) {
+          markAlertedKey(assignKey);
+          const urgentTag = t.isUrgent ? "[긴급] " : "";
+          dispatchLocalOrPushNotification(
+            "🎯 [지정] 자재수령 요청",
+            `${urgentTag}${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity}) / 지정자: ${t.assignedByName}`,
+            assignKey
+          );
+        }
+      }
+      continue;
+    }
     if (t.status !== "대기중") continue;
     const routeKey = `${t.groupId}|${t.buttonId}`;
     const prevRoute = knownWaitingRoutes.get(t.id);
@@ -752,6 +771,7 @@ async function assignTicket(ticketId, targetStaffId) {
           }
           tx.update(ref, {
             status: "접수중",
+            responderStaffId: targetStaff.id,
             responderName: targetStaff.name,
             responderPhone: (targetStaff.phone || "").trim(),
             acceptedAt: now,
@@ -771,6 +791,7 @@ async function assignTicket(ticketId, targetStaffId) {
       return;
     }
     target.status = "접수중";
+    target.responderStaffId = targetStaff.id;
     target.responderName = targetStaff.name;
     target.responderPhone = (targetStaff.phone || "").trim();
     target.acceptedAt = now;
