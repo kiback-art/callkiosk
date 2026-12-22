@@ -9,7 +9,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v27";
+const APP_VERSION = "v28";
 
 const DEFAULT_GROUPS = [
   { id: "grp_mech", name: "기계자재팀", staffIds: ["stf_1"] },
@@ -1335,17 +1335,28 @@ function renderMainView() {
   document.getElementById("waitingCountNum").textContent = `${waiting.length}명`;
   document.getElementById("activeCountNum").textContent = `${active.length}명`;
 
+  const now = Date.now();
   const waitListEl = document.getElementById("mainWaitingList");
   waitListEl.innerHTML = waiting.length
     ? waiting
-        .map(
-          (t) => `
-          <li class="ticket-mini-item ${t.isUrgent ? "urgent" : ""}">
-            <span class="ticket-mini-left">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
+        .map((t) => {
+          const isDelayed = (now - t.createdAt) >= TIMING.DELAY_ALERT_MS;
+          const isHighlighted = Boolean(t.isUrgent) || isDelayed;
+          const badgeLabel = t.isUrgent && isDelayed
+            ? "긴급/지연"
+            : t.isUrgent
+              ? "긴급"
+              : isDelayed
+                ? "지연"
+                : "";
+          const badgeHtml = badgeLabel ? `<span class="badge-urgent">${badgeLabel}</span>` : "";
+          return `
+          <li class="ticket-mini-item ${isHighlighted ? "urgent" : ""}">
+            <span class="ticket-mini-left">${badgeHtml}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
             <span class="ticket-mini-center">${escapeHtml(t.buttonName)}</span>
             <span class="ticket-mini-right ticket-qty-autofit">${escapeHtml(t.quantity || "-")}</span>
-          </li>`
-        )
+          </li>`;
+        })
         .join("")
     : `<li class="empty-state">대기 중인 요청이 없습니다.</li>`;
 
