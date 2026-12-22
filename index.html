@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=26" />
+  <link rel="stylesheet" href="./style.css?v=27" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -536,6 +536,7 @@
       <div class="guide-content">
         <p><strong>현재 알림 권한 상태:</strong> <span id="permissionStateLabel">-</span></p>
         <p><strong>FCM 토큰 상태:</strong> <span id="fcmTokenStateLabel">-</span></p>
+        <p><strong>앱 버전:</strong> <span id="appVersionLabel">-</span></p>
         <div class="guide-box">
           <h4>1. Android / 데스크톱 (Chrome, Edge)</h4>
           <p>상단 <strong>알림 ON/OFF</strong> 스위치를 켜고 브라우저 알림 권한을 허용하면 앱이 백그라운드이거나 닫혀 있어도 푸시 알림이 수신됩니다.</p>
@@ -566,6 +567,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=26"></script>
+  <script type="module" src="./app.js?v=27"></script>
 </body>
 </html>

@@ -9,6 +9,8 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
+const APP_VERSION = "v27";
+
 const DEFAULT_GROUPS = [
   { id: "grp_mech", name: "기계자재팀", staffIds: ["stf_1"] },
   { id: "grp_elec", name: "전기자재팀", staffIds: ["stf_2"] },
@@ -638,8 +640,8 @@ async function respondToTicket(ticketId) {
 
   if (pendingTicketActions.has(ticketId)) return;
   pendingTicketActions.add(ticketId);
+  let slowTimer = null;
   try {
-    let slowTimer = null;
     if (state.isFirebase) {
       if (!fb || !initialSnapshotDone) {
         showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
@@ -699,7 +701,7 @@ async function respondToTicket(ticketId) {
   renderAll();
   showToast(`${target.ticketNumber} 응대 시작 (${responderName})`, "success");
   } finally {
-    if (typeof slowTimer !== "undefined" && slowTimer) clearTimeout(slowTimer);
+    if (slowTimer) clearTimeout(slowTimer);
     if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
     pendingTicketActions.delete(ticketId);
   }
@@ -791,8 +793,8 @@ async function transferTicket(ticketId, targetButtonId) {
   }
   if (pendingTicketActions.has(ticketId)) return;
   pendingTicketActions.add(ticketId);
+  let slowTimer = null;
   try {
-    let slowTimer = null;
     if (state.isFirebase) {
       if (!fb || !initialSnapshotDone) {
         showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
@@ -870,7 +872,7 @@ async function transferTicket(ticketId, targetButtonId) {
   renderAll();
   showToast(`'${targetBtn.label}'(으)로 이관되었습니다.`, "success");
   } finally {
-    if (typeof slowTimer !== "undefined" && slowTimer) clearTimeout(slowTimer);
+    if (slowTimer) clearTimeout(slowTimer);
     if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
     pendingTicketActions.delete(ticketId);
   }
@@ -879,8 +881,8 @@ async function transferTicket(ticketId, targetButtonId) {
 async function updateTicketStatus(ticketId, nextStatus) {
   if (pendingTicketActions.has(ticketId)) return;
   pendingTicketActions.add(ticketId);
+  let slowTimer = null;
   try {
-    let slowTimer = null;
     if (state.isFirebase) {
       if (!fb || !initialSnapshotDone) {
         showLoadingOverlay("서버 연결 및 처리 중...", 4500, true);
@@ -916,7 +918,7 @@ async function updateTicketStatus(ticketId, nextStatus) {
     console.error("티켓 상태 변경 오류:", err);
     showToast(err.message || "상태 변경에 실패했습니다. 네트워크를 확인해주세요.", "danger");
   } finally {
-    if (typeof slowTimer !== "undefined" && slowTimer) clearTimeout(slowTimer);
+    if (slowTimer) clearTimeout(slowTimer);
     if (initialSnapshotDone || !state.isFirebase) hideLoadingOverlay();
     pendingTicketActions.delete(ticketId);
   }
@@ -1921,6 +1923,8 @@ function bindEvents() {
 
   // 푸시 안내 모달
   document.getElementById("pushGuideBtn").addEventListener("click", () => {
+    const verEl = document.getElementById("appVersionLabel");
+    if (verEl) verEl.textContent = APP_VERSION;
     updatePushGuideLabels();
     document.getElementById("pushGuideModal").classList.remove("hidden");
   });
