@@ -9,7 +9,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v31";
+const APP_VERSION = "v32";
 
 const DEFAULT_GROUPS = [
   { id: "grp_mech", name: "기계자재팀", staffIds: ["stf_1"] },
@@ -59,7 +59,7 @@ const DEFAULT_SETTINGS = {
     { id: "btn_1", label: "기계 · 배관 자재", groupId: "grp_mech", urgentGroupId: "grp_mech", bg: "#1e3a8a", color: "#ffffff" },
     { id: "btn_2", label: "전기 · 계장 자재", groupId: "grp_elec", bg: "#0f766e", urgentGroupId: "grp_elec", color: "#ffffff" },
     { id: "btn_3", label: "안전 · 일반 소모품", groupId: "grp_gen", urgentGroupId: "grp_gen", bg: "#b45309", color: "#ffffff" },
-    { id: "btn_4", label: "긴급 현장 불출", groupId: "grp_mech", urgentGroupId: "grp_mech", bg: "#be123c", color: "#ffffff" }
+    { id: "btn_4", label: "중량물 · 지게차 불출", groupId: "grp_mech", urgentGroupId: "grp_mech", bg: "#be123c", color: "#ffffff" }
   ]
 };
 
@@ -514,7 +514,7 @@ function isCurrentWorkerAssignedToGroup(groupId) {
 }
 
 function getNotificationTitle(isUrgent) {
-  return isUrgent ? "🚨 [긴급] 대기 요청" : "[자재불출] 신규 대기 요청";
+  return isUrgent ? "🚜 [출고] 자재수령대기 알림" : "자재수령대기 알림";
 }
 
 function handleTicketNotifications(nextTickets) {
@@ -528,7 +528,7 @@ function handleTicketNotifications(nextTickets) {
         const assignKey = `assign-${t.id}`;
         if (!hasAlertedKey(assignKey)) {
           markAlertedKey(assignKey);
-          const urgentTag = t.isUrgent ? "[긴급] " : "";
+          const urgentTag = t.isUrgent ? "🚜 [출고] " : "";
           dispatchLocalOrPushNotification(
             "🎯 [지정] 자재수령 요청",
             `${urgentTag}${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity}) / 지정자: ${t.assignedByName}`,
@@ -549,7 +549,7 @@ function handleTicketNotifications(nextTickets) {
     const assigned = isCurrentWorkerAssignedToGroup(t.groupId);
     if (assigned && state.notifyEnabled) {
       const title = getNotificationTitle(Boolean(t.isUrgent));
-      const urgentPrefix = t.isUrgent ? "🚨 [긴급] " : "";
+      const urgentPrefix = t.isUrgent ? "🚜 [출고] " : "";
       const body = isTransfer
         ? `${urgentPrefix}[이관] ${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`
         : `${urgentPrefix}${t.ticketNumber} · ${t.buttonName} (수량: ${t.quantity})`;
@@ -974,7 +974,7 @@ function startTimestampWatcher() {
               if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(t.groupId)) {
                 dispatchLocalOrPushNotification(
                   getNotificationTitle(Boolean(t.isUrgent)),
-                  `${t.isUrgent ? "🚨 [긴급] " : ""}[지연 ${step}분 경과] ${t.ticketNumber} · ${t.buttonName} 대기 중입니다.`,
+                  `${t.isUrgent ? "🚜 [출고] " : ""}[지연 ${step}분 경과] ${t.ticketNumber} · ${t.buttonName} 대기 중입니다.`,
                   delayKey
                 );
               }
@@ -1518,7 +1518,6 @@ function renderMainView() {
     .join("");
 
   const sortUrgentFirst = (a, b, timeKey) => {
-    if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
     return (a[timeKey] || a.createdAt) - (b[timeKey] || b.createdAt);
   };
   const resolvedTickets = getResolvedTickets();
@@ -1533,18 +1532,25 @@ function renderMainView() {
   waitListEl.innerHTML = waiting.length
     ? waiting
         .map((t) => {
-          const isDelayed = (now - t.createdAt) >= TIMING.DELAY_ALERT_MS;
-          const isHighlighted = Boolean(t.isUrgent) || isDelayed;
-          const badgeLabel = t.isUrgent && isDelayed
-            ? "긴급/지연"
-            : t.isUrgent
-              ? "긴급"
-              : isDelayed
-                ? "지연"
+          const elapsedMin = Math.floor((now - t.createdAt) / 60000);
+          const delayLabel = elapsedMin >= 15
+            ? "15분 이상 지연"
+            : elapsedMin >= 10
+              ? "10분 지연"
+              : elapsedMin >= 5
+                ? "5분 지연"
                 : "";
-          const badgeHtml = badgeLabel ? `<span class="badge-urgent">${badgeLabel}</span>` : "";
+          const isDelayed = Boolean(delayLabel);
+          let badgeHtml = "";
+          if (isDelayed && t.isUrgent) {
+            badgeHtml = `<span class="badge-urgent">🚜 / ${delayLabel}</span>`;
+          } else if (isDelayed) {
+            badgeHtml = `<span class="badge-urgent">${delayLabel}</span>`;
+          } else if (t.isUrgent) {
+            badgeHtml = `<span class="badge-forklift" title="지게차 필요">🚜</span>`;
+          }
           return `
-          <li class="ticket-mini-item ${isHighlighted ? "urgent" : ""}">
+          <li class="ticket-mini-item ${isDelayed ? "urgent" : ""}">
             <span class="ticket-mini-left">${badgeHtml}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
             <span class="ticket-mini-center">${escapeHtml(t.buttonName)}</span>
             <span class="ticket-mini-right ticket-qty-autofit">${escapeHtml(t.quantity || "-")}</span>
@@ -1564,8 +1570,8 @@ function renderMainView() {
             ? `<span class="ticket-mini-phone">${renderPhoneDisplay(responderPhone)}</span>`
             : "";
           return `
-          <li class="ticket-mini-item active-item ${t.isUrgent ? "urgent" : ""}">
-            <span class="ticket-mini-left">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
+          <li class="ticket-mini-item active-item">
+            <span class="ticket-mini-left">${t.isUrgent ? `<span class="badge-forklift" title="지게차 필요">🚜</span>` : ""}<span class="ticket-no">${escapeHtml(t.ticketNumber)}</span></span>
             <span class="ticket-mini-center">${escapeHtml(t.buttonName)}</span>
             <span class="ticket-mini-right ticket-mini-responder">
               <strong>${escapeHtml(t.responderName || "담당자")}</strong>
@@ -1645,7 +1651,6 @@ function renderGroupView() {
     ? resolvedTickets
     : resolvedTickets.filter((t) => t.groupId === state.selectedGroupId);
   const sortUrgentFirst = (a, b, timeKey) => {
-    if (Boolean(a.isUrgent) !== Boolean(b.isUrgent)) return a.isUrgent ? -1 : 1;
     return (a[timeKey] || a.createdAt) - (b[timeKey] || b.createdAt);
   };
   const waiting = groupTickets.filter((t) => t.status === "대기중").sort((a, b) => sortUrgentFirst(a, b, "createdAt"));
@@ -1685,9 +1690,9 @@ function renderGroupView() {
         .map((t) => {
           const isDelayed = now - t.createdAt >= TIMING.DELAY_ALERT_MS;
           return `
-            <div class="ticket-card ${t.isUrgent ? "urgent" : ""} ${isDelayed ? "delayed" : ""}">
+            <div class="ticket-card ${isDelayed ? "delayed" : ""}">
               <div class="ticket-card-top">
-                <span class="ticket-no">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}${t.transferredFromButtonName ? `<span class="badge-transfer">이관됨</span>` : ""}</span>
+                <span class="ticket-no">${t.isUrgent ? `<span class="badge-forklift" title="지게차 필요">🚜</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}${t.transferredFromButtonName ? `<span class="badge-transfer">이관됨</span>` : ""}</span>
                 <div>
                   ${isDelayed ? `<span class="badge-delay">5분 지연</span>` : ""}
                   <span class="badge-timer" data-timer-ts="${t.createdAt}">${formatElapsed(now - t.createdAt)}</span>
@@ -1713,9 +1718,9 @@ function renderGroupView() {
         .map((t) => {
           const baseTs = t.acceptedAt || t.createdAt;
           return `
-            <div class="ticket-card ${t.isUrgent ? "urgent" : ""}">
+            <div class="ticket-card">
               <div class="ticket-card-top">
-                <span class="ticket-no">${t.isUrgent ? `<span class="badge-urgent">긴급</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
+                <span class="ticket-no">${t.isUrgent ? `<span class="badge-forklift" title="지게차 필요">🚜</span>` : ""}${escapeHtml(t.ticketNumber)} · ${escapeHtml(t.buttonName)}</span>
                 <span class="badge-timer" data-timer-ts="${baseTs}">${formatElapsed(now - baseTs)}</span>
               </div>
               <div class="ticket-meta ticket-meta-grid">
@@ -1840,7 +1845,7 @@ function renderAdminView() {
                 .join("")}
             </select>
           </label>
-          <label>긴급그룹
+          <label>지게차그룹
             <select class="cfg-btn-urgent-group">
               ${state.groups
                 .map(
@@ -2170,7 +2175,7 @@ function bindEvents() {
     const targetGid = isUrgent ? (btn.urgentGroupId || btn.groupId) : btn.groupId;
     const grp = state.groups.find((g) => g.id === targetGid);
     document.getElementById("reqGroupName").textContent = isUrgent
-      ? `${grp?.name || "미지정"} (긴급 지정)`
+      ? `${grp?.name || "미지정"} (지게차)`
       : (grp?.name || "미지정");
   }
 
@@ -2209,7 +2214,7 @@ function bindEvents() {
     const tenkey = document.getElementById("phoneTenkey");
     tenkey.classList.remove("tenkey-sm", "tenkey-md", "tenkey-lg");
     tenkey.classList.add(`tenkey-${state.settings.tenkeySize || "md"}`);
-    document.getElementById("reqIsUrgent").checked = false;
+    document.getElementById("reqIsUrgent").checked = true;
     updateRequestModalGroupDisplay();
     currentRequestModalToken = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     requestModalIssued = false;
@@ -2404,7 +2409,7 @@ function bindEvents() {
     }
 
     document.getElementById("assignTicketId").value = ticket.id;
-    document.getElementById("assignTicketInfo").textContent = `${ticket.isUrgent ? "[긴급] " : ""}${ticket.ticketNumber} · ${ticket.buttonName}`;
+    document.getElementById("assignTicketInfo").textContent = `${ticket.isUrgent ? "🚜 " : ""}${ticket.ticketNumber} · ${ticket.buttonName}`;
     const sel = document.getElementById("assignTargetStaff");
     sel.innerHTML = candidates
       .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}${s.role ? ` (${escapeHtml(s.role)})` : ""}</option>`)
@@ -2434,7 +2439,7 @@ function bindEvents() {
     }
 
     document.getElementById("transferTicketId").value = ticket.id;
-    document.getElementById("transferTicketInfo").textContent = `${ticket.isUrgent ? "[긴급] " : ""}${ticket.ticketNumber} · ${ticket.buttonName}`;
+    document.getElementById("transferTicketInfo").textContent = `${ticket.isUrgent ? "🚜 " : ""}${ticket.ticketNumber} · ${ticket.buttonName}`;
     const sel = document.getElementById("transferTargetButton");
     sel.innerHTML = otherButtons
       .map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.label)}</option>`)
@@ -2615,13 +2620,13 @@ function bindEvents() {
 
     const fmtDt = (ts) => (ts ? new Date(ts).toLocaleString("ko-KR") : "");
     const csvEsc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
-    const headers = ["접수번호", "긴급여부", "버튼명", "그룹명", "수량", "연락처", "상태", "응대자", "요청일시", "응대일시", "완료일시", "대기시간(분)"];
+    const headers = ["접수번호", "지게차여부", "버튼명", "그룹명", "수량", "연락처", "상태", "응대자", "요청일시", "응대일시", "완료일시", "대기시간(분)"];
     const rows = filtered.map((t) => {
       const grp = state.groups.find((g) => g.id === t.groupId);
       const waitMin = t.acceptedAt && t.createdAt ? ((t.acceptedAt - t.createdAt) / 60000).toFixed(1) : "";
       return [
         t.ticketNumber,
-        t.isUrgent ? "긴급" : "일반",
+        t.isUrgent ? "지게차" : "일반",
         t.buttonName,
         grp?.name || "",
         t.quantity,

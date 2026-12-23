@@ -1374,3 +1374,36 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
 .mt-16 {
   margin-top: 16px;
 }
+
+/* 지게차 배지 (일반 배경 유지) */
+.badge-forklift {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  margin-right: 5px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  vertical-align: middle;
+  line-height: 1.25;
+}
+
+.ticket-mini-item.urgent .badge-forklift {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
+#mainWaitingList .ticket-mini-left {
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+#mainWaitingList .badge-urgent {
+  white-space: nowrap;
+  font-size: clamp(0.64rem, 2.2vw, 0.74rem);
+  padding: 2px 6px;
+}

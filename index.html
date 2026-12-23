@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=31" />
+  <link rel="stylesheet" href="./style.css?v=32" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -453,10 +453,13 @@
           <input type="hidden" id="reqQuantity" value="" />
           <div id="reqQuantityButtons" class="qty-btn-grid"></div>
         </div>
-        <label class="urgent-toggle-box">
-          <input type="checkbox" id="reqIsUrgent" />
-          <span class="urgent-toggle-label">🚨 긴급 불출 요청</span>
-        </label>
+        <div class="form-field">
+          <label class="urgent-toggle-box">
+            <input type="checkbox" id="reqIsUrgent" checked />
+            <span class="urgent-toggle-label">🚜 중량물, 지게차 필요</span>
+          </label>
+          <small class="field-hint">지게차가 필요없으면 체크해제 바랍니다.</small>
+        </div>
         <div class="form-field">
           <span>방문자 핸드폰 번호 <strong class="req">*</strong></span>
           <input type="tel" id="reqPhone" inputmode="none" readonly placeholder="아래 숫자 버튼으로 입력하세요" />
@@ -604,6 +607,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=31"></script>
+  <script type="module" src="./app.js?v=32"></script>
 </body>
 </html>
