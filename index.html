@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=30" />
+  <link rel="stylesheet" href="./style.css?v=31" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -161,7 +161,28 @@
 
       <!-- 3. 개인설정 -->
       <section id="view-personal" class="view">
-        <div class="card narrow-card">
+        <div class="card narrow-card" id="personalWorkStatusCard">
+          <h2>현재 작업 상태</h2>
+          <p class="muted">담당자 등록 잠금을 풀지 않고도 언제든 작업중 상태를 변경할 수 있습니다. 작업중이어도 티켓 알림과 응대는 그대로 동작합니다.</p>
+          <form id="personalWorkStatusForm" class="form-stack">
+            <label class="form-field">
+              <span>작업 상태 선택</span>
+              <select id="personalWorkStatusSelect">
+                <option value="">없음 (해제)</option>
+              </select>
+            </label>
+            <label class="form-field hidden" id="personalWorkEndTimeWrap">
+              <span>종료시간 직접 입력 (선택 사항 · 비워두면 미정)</span>
+              <input type="time" id="personalWorkEndTime" />
+            </label>
+            <p id="personalWorkStatusCurrent" class="field-hint"></p>
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">작업 상태 적용</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card narrow-card mt-16">
           <h2>개인설정 (기기별 저장)</h2>
           <p class="muted">응대 시 기록되는 담당자 정보와 앱 실행 시 기본 시작 화면을 설정합니다.</p>
           <p id="personalLockNotice" class="field-hint hidden" style="color:#b91c1c;font-weight:700;margin-bottom:8px;">🔒 이 기기는 담당자 등록이 완료되어 이름을 변경할 수 없습니다. (변경 필요 시 관리자 전체설정에서 기기 잠금 해제)</p>
@@ -199,23 +220,6 @@
             </label>
             <div class="form-actions">
               <button type="submit" class="btn-primary">개인설정 저장</button>
-            </div>
-          </form>
-        </div>
-
-        <div class="card mt-16" id="personalWorkStatusCard">
-          <h2>현재 작업 상태</h2>
-          <p class="muted">담당자 등록 잠금을 풀지 않고도 언제든 작업중 상태를 변경할 수 있습니다. 작업중이어도 티켓 알림과 응대는 그대로 동작합니다.</p>
-          <form id="personalWorkStatusForm" class="form-stack">
-            <label class="form-field">
-              <span>작업 상태 선택</span>
-              <select id="personalWorkStatusSelect">
-                <option value="">없음 (해제)</option>
-              </select>
-            </label>
-            <p id="personalWorkStatusCurrent" class="field-hint"></p>
-            <div class="form-actions">
-              <button type="submit" class="btn-primary">작업 상태 적용</button>
             </div>
           </form>
         </div>
@@ -359,7 +363,7 @@
               <h3 style="margin:0;">작업중 옵션 관리</h3>
               <button type="button" id="addWorkStatusOptionBtn" class="btn-secondary">+ 옵션 추가</button>
             </div>
-            <p class="field-hint" style="margin-top:0;">자동 해제 시간을 <code>0</code>분으로 두면 수동 해제 전까지 유지되며, 현황판에 <code>시작 ~ 미정</code>으로 표시됩니다. 변경 후 상단 <strong>설정 저장 (동기화)</strong>를 눌러 주세요.</p>
+            <p class="field-hint" style="margin-top:0;"><strong>자동해제(분)</strong>: 설정한 분 뒤 자동 해제 · <strong>수동해제</strong>: 개인이 종료시간을 직접 입력(비우면 <code>미정</code>) · <strong>고정시간</strong>: 시작~종료 시각 고정(예: 휴가 <code>08:00~17:00</code>). 변경 후 상단 <strong>설정 저장 (동기화)</strong>를 눌러 주세요.</p>
             <div id="adminWorkStatusList" class="admin-work-status-list"></div>
 
             <hr class="divider" />
@@ -600,6 +604,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=30"></script>
+  <script type="module" src="./app.js?v=31"></script>
 </body>
 </html>

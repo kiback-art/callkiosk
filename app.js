@@ -9,7 +9,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v30";
+const APP_VERSION = "v31";
 
 const DEFAULT_GROUPS = [
   { id: "grp_mech", name: "기계자재팀", staffIds: ["stf_1"] },
@@ -50,9 +50,10 @@ const DEFAULT_SETTINGS = {
   defaultBg: "#1e3a8a",
   defaultText: "#ffffff",
   workStatusOptions: [
-    { id: "ws_1", label: "정리작업", autoReleaseMinutes: 60 },
-    { id: "ws_2", label: "재고실사", autoReleaseMinutes: 120 },
-    { id: "ws_3", label: "외근·입고", autoReleaseMinutes: 0 }
+    { id: "ws_1", label: "정리작업", mode: "duration", autoReleaseMinutes: 60, fixedStart: "08:00", fixedEnd: "17:00" },
+    { id: "ws_2", label: "재고실사", mode: "duration", autoReleaseMinutes: 120, fixedStart: "08:00", fixedEnd: "17:00" },
+    { id: "ws_3", label: "외근·입고", mode: "manual", autoReleaseMinutes: 0, fixedStart: "08:00", fixedEnd: "17:00" },
+    { id: "ws_4", label: "휴가", mode: "fixed", autoReleaseMinutes: 0, fixedStart: "08:00", fixedEnd: "17:00" }
   ],
   buttons: [
     { id: "btn_1", label: "기계 · 배관 자재", groupId: "grp_mech", urgentGroupId: "grp_mech", bg: "#1e3a8a", color: "#ffffff" },
@@ -1294,32 +1295,38 @@ function renderPersonalView() {
     const myStaff = state.staff.find((s) => s.id === (state.personal.staffId || ""))
       || state.staff.find((s) => s.name === (state.personal.name || ""));
     const nowTs = Date.now();
-    const isWorkingNow = Boolean(
-      myStaff && (myStaff.workStatus || "").trim() && myStaff.workStatusStartedAt &&
-      ((Number(myStaff.workStatusAutoReleaseMin) || 0) <= 0 ||
-        nowTs - myStaff.workStatusStartedAt < Number(myStaff.workStatusAutoReleaseMin) * 60000)
-    );
+    const isWorkingNow = isStaffWorkingNow(myStaff, nowTs);
     const activeOptId = isWorkingNow ? (myStaff.workStatusOptionId || "") : "";
     wsSel.innerHTML = [
       `<option value="">없음 (해제)</option>`,
       ...opts.map((opt) => {
-        const min = Math.max(0, Number(opt.autoReleaseMinutes) || 0);
-        const timeLabel = min > 0 ? `${min}분` : "수동 해제";
+        const timeLabel = opt.mode === "fixed"
+          ? `${opt.fixedStart}~${opt.fixedEnd}`
+          : opt.mode === "duration"
+            ? `${opt.autoReleaseMinutes}분`
+            : "수동 해제";
         const selected = isWorkingNow && (opt.id === activeOptId || opt.label === myStaff.workStatus);
         return `<option value="${escapeHtml(opt.id)}" ${selected ? "selected" : ""}>${escapeHtml(opt.label)} (${timeLabel})</option>`;
       })
     ].join("");
     wsSel.disabled = !isLocked;
+    const wsEndEl = document.getElementById("personalWorkEndTime");
+    if (wsEndEl) {
+      wsEndEl.disabled = !isLocked;
+      if (isWorkingNow && myStaff.workStatusMode === "manual" && myStaff.workStatusEndAt) {
+        wsEndEl.value = formatHHMM(Number(myStaff.workStatusEndAt));
+      } else if (!isWorkingNow) {
+        wsEndEl.value = "";
+      }
+    }
+    updatePersonalWorkEndTimeVisibility();
     const wsSubmit = document.querySelector('#personalWorkStatusForm button[type="submit"]');
     if (wsSubmit) wsSubmit.disabled = !isLocked;
     if (wsCurrentEl) {
       if (!isLocked) {
-        wsCurrentEl.textContent = "위에서 담당자 등록을 먼저 확정하면 작업 상태를 변경할 수 있습니다.";
+        wsCurrentEl.textContent = "아래에서 담당자 등록을 먼저 확정하면 작업 상태를 변경할 수 있습니다.";
       } else if (isWorkingNow) {
-        const st = formatHHMM(myStaff.workStatusStartedAt);
-        const mn = Number(myStaff.workStatusAutoReleaseMin) || 0;
-        const et = mn > 0 ? formatHHMM(myStaff.workStatusStartedAt + mn * 60000) : "미정";
-        wsCurrentEl.textContent = `현재 적용 중: ${myStaff.workStatus} (${st} ~ ${et})`;
+        wsCurrentEl.textContent = `현재 적용 중: ${myStaff.workStatus} (${getStaffWorkTimeDisplay(myStaff)})`;
       } else {
         wsCurrentEl.textContent = "현재 적용 중인 작업 상태가 없습니다.";
       }
@@ -1356,21 +1363,61 @@ function formatHHMM(ts) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+function getNormalizedWorkStatusMode(opt) {
+  if (!opt) return "manual";
+  if (opt.mode === "fixed" || opt.mode === "manual" || opt.mode === "duration") return opt.mode;
+  return (Number(opt.autoReleaseMinutes) || 0) > 0 ? "duration" : "manual";
+}
+
+function parseTimeOnDate(timeStr, baseDate = new Date()) {
+  const m = String(timeStr || "").match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const d = new Date(baseDate.getTime());
+  d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+  return d.getTime();
+}
+
 function getWorkStatusOptions() {
   const list = Array.isArray(state.settings.workStatusOptions)
     ? state.settings.workStatusOptions
     : DEFAULT_SETTINGS.workStatusOptions;
-  return list.filter((opt) => opt && String(opt.label || "").trim());
+  return list
+    .filter((opt) => opt && String(opt.label || "").trim())
+    .map((opt) => ({
+      ...opt,
+      mode: getNormalizedWorkStatusMode(opt),
+      autoReleaseMinutes: Math.max(0, Number(opt.autoReleaseMinutes) || 0),
+      fixedStart: opt.fixedStart || "08:00",
+      fixedEnd: opt.fixedEnd || "17:00"
+    }));
+}
+
+function isStaffWorkingNow(s, now = Date.now()) {
+  if (!s || !(s.workStatus || "").trim() || !s.workStatusStartedAt) return false;
+  if (s.workStatusEndAt) {
+    return now < Number(s.workStatusEndAt);
+  }
+  const min = Number(s.workStatusAutoReleaseMin) || 0;
+  if (min > 0 && now - s.workStatusStartedAt >= min * 60000) return false;
+  return true;
+}
+
+function getStaffWorkTimeDisplay(s) {
+  if (s.workStatusMode === "fixed" && s.workStatusStartLabel && s.workStatusEndLabel) {
+    return `${s.workStatusStartLabel} ~ ${s.workStatusEndLabel}`;
+  }
+  const startText = formatHHMM(s.workStatusStartedAt);
+  if (s.workStatusEndAt) {
+    return `${startText} ~ ${formatHHMM(Number(s.workStatusEndAt))}`;
+  }
+  const min = Number(s.workStatusAutoReleaseMin) || 0;
+  const endText = min > 0 ? formatHHMM(s.workStatusStartedAt + min * 60000) : "미정";
+  return `${startText} ~ ${endText}`;
 }
 
 function getActiveWorkingStaff(now = Date.now()) {
   return state.staff
-    .filter((s) => {
-      if (!s || !(s.workStatus || "").trim() || !s.workStatusStartedAt) return false;
-      const min = Number(s.workStatusAutoReleaseMin) || 0;
-      if (min > 0 && now - s.workStatusStartedAt >= min * 60000) return false;
-      return true;
-    })
+    .filter((s) => isStaffWorkingNow(s, now))
     .sort((a, b) => (a.workStatusStartedAt || 0) - (b.workStatusStartedAt || 0));
 }
 
@@ -1382,21 +1429,49 @@ function renderWorkingList(now = Date.now()) {
   if (badgeEl) badgeEl.textContent = String(working.length);
   listEl.innerHTML = working.length
     ? working
-        .map((s) => {
-          const startText = formatHHMM(s.workStatusStartedAt);
-          const min = Number(s.workStatusAutoReleaseMin) || 0;
-          const endText = min > 0 ? formatHHMM(s.workStatusStartedAt + min * 60000) : "미정";
-          return `
+        .map((s) => `
           <li class="working-card">
             <div class="working-card-top">
               <span class="working-worker-name">${escapeHtml(s.name)}</span>
               <span class="working-label">${escapeHtml(s.workStatus)}</span>
             </div>
-            <div class="working-time">${startText} ~ ${endText}</div>
-          </li>`;
-        })
+            <div class="working-time">${escapeHtml(getStaffWorkTimeDisplay(s))}</div>
+          </li>`)
         .join("")
     : `<li class="empty-state">현재 작업중인 담당자가 없습니다.</li>`;
+}
+
+function updatePersonalWorkEndTimeVisibility() {
+  const wsSel = document.getElementById("personalWorkStatusSelect");
+  const wrap = document.getElementById("personalWorkEndTimeWrap");
+  if (!wsSel || !wrap) return;
+  const opt = wsSel.value ? getWorkStatusOptions().find((o) => o.id === wsSel.value) : null;
+  const isManual = Boolean(opt && opt.mode === "manual");
+  wrap.classList.toggle("hidden", !isManual);
+}
+
+function buildAdminWorkStatusRowHtml(opt = {}) {
+  const mode = getNormalizedWorkStatusMode(opt);
+  const label = escapeHtml(opt.label || "");
+  const min = Math.max(0, Number(opt.autoReleaseMinutes) || 0);
+  const fixedStart = escapeHtml(opt.fixedStart || "08:00");
+  const fixedEnd = escapeHtml(opt.fixedEnd || "17:00");
+  const detailHtml = mode === "fixed"
+    ? `<input type="time" class="cfg-ws-fixed-start" value="${fixedStart}" title="고정 시작시간" /><span>~</span><input type="time" class="cfg-ws-fixed-end" value="${fixedEnd}" title="고정 종료시간" />`
+    : mode === "duration"
+      ? `<input type="number" class="cfg-ws-min" min="5" max="1440" step="5" value="${min > 0 ? min : 60}" title="자동 해제 시간(분)" /><span class="ws-mode-note">분 후 자동 해제</span>`
+      : `<span class="ws-mode-note">개인이 종료시간 직접 입력 (미입력 시 미정)</span>`;
+  return `
+    <div class="admin-work-status-row" data-ws-id="${escapeHtml(opt.id || `ws_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`)}">
+      <input type="text" class="cfg-ws-label" value="${label}" placeholder="예: 정리작업, 휴가" />
+      <select class="cfg-ws-mode">
+        <option value="duration" ${mode === "duration" ? "selected" : ""}>자동해제(분)</option>
+        <option value="manual" ${mode === "manual" ? "selected" : ""}>수동해제</option>
+        <option value="fixed" ${mode === "fixed" ? "selected" : ""}>고정시간</option>
+      </select>
+      <div class="ws-mode-detail">${detailHtml}</div>
+      <button type="button" class="btn-danger-sm" data-remove-ws>삭제</button>
+    </div>`;
 }
 
 function renderMainView() {
@@ -1738,20 +1813,9 @@ function renderAdminView() {
 
   const wsListEl = document.getElementById("adminWorkStatusList");
   if (wsListEl) {
-    const wsOpts = Array.isArray(cfg.workStatusOptions)
-      ? cfg.workStatusOptions
-      : DEFAULT_SETTINGS.workStatusOptions;
+    const wsOpts = getWorkStatusOptions();
     wsListEl.innerHTML = wsOpts.length
-      ? wsOpts
-          .map(
-            (opt, idx) => `
-          <div class="admin-work-status-row" data-ws-id="${escapeHtml(opt.id || `ws_${idx}`)}">
-            <input type="text" class="cfg-ws-label" value="${escapeHtml(opt.label || "")}" placeholder="예: 정리작업" />
-            <input type="number" class="cfg-ws-min" min="0" max="1440" step="5" value="${Math.max(0, Number(opt.autoReleaseMinutes) || 0)}" placeholder="분 (0=수동)" title="자동 해제 시간(분, 0=수동 해제)" />
-            <button type="button" class="btn-danger-sm" data-remove-ws>삭제</button>
-          </div>`
-          )
-          .join("")
+      ? wsOpts.map((opt) => buildAdminWorkStatusRowHtml(opt)).join("")
       : `<div class="empty-state">등록된 작업중 옵션이 없습니다. '+ 옵션 추가'를 눌러 추가하세요.</div>`;
   }
 
@@ -2590,6 +2654,11 @@ function bindEvents() {
     playAlertTone(false, soundKind);
   });
 
+  // 개인설정 작업중 드롭다운 변경 시 수동해제 종료시간 입력칸 표시/숨김
+  document.getElementById("personalWorkStatusSelect")?.addEventListener("change", () => {
+    updatePersonalWorkEndTimeVisibility();
+  });
+
   // 개인설정 작업중 상태 변경 (담당자 잠금 해제 없이 즉시 변경)
   document.getElementById("personalWorkStatusForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2606,19 +2675,69 @@ function bindEvents() {
     const selectedId = document.getElementById("personalWorkStatusSelect")?.value || "";
     const opt = selectedId ? getWorkStatusOptions().find((o) => o.id === selectedId) : null;
     const nowTs = Date.now();
-    const updatedFields = opt
-      ? {
-          workStatusOptionId: opt.id,
-          workStatus: opt.label,
-          workStatusStartedAt: nowTs,
-          workStatusAutoReleaseMin: Math.max(0, Number(opt.autoReleaseMinutes) || 0)
+    const nowDate = new Date(nowTs);
+    let updatedFields;
+
+    if (!opt) {
+      updatedFields = {
+        workStatusOptionId: "",
+        workStatus: "",
+        workStatusMode: "",
+        workStatusStartedAt: null,
+        workStatusEndAt: null,
+        workStatusAutoReleaseMin: 0,
+        workStatusStartLabel: "",
+        workStatusEndLabel: ""
+      };
+    } else if (opt.mode === "fixed") {
+      let endAt = parseTimeOnDate(opt.fixedEnd || "17:00", nowDate);
+      if (endAt !== null && endAt <= nowTs) {
+        const tomorrow = new Date(nowDate.getTime() + 86400000);
+        endAt = parseTimeOnDate(opt.fixedEnd || "17:00", tomorrow);
+      }
+      updatedFields = {
+        workStatusOptionId: opt.id,
+        workStatus: opt.label,
+        workStatusMode: "fixed",
+        workStatusStartedAt: nowTs,
+        workStatusEndAt: endAt,
+        workStatusAutoReleaseMin: 0,
+        workStatusStartLabel: opt.fixedStart || "08:00",
+        workStatusEndLabel: opt.fixedEnd || "17:00"
+      };
+    } else if (opt.mode === "manual") {
+      const manualEndStr = (document.getElementById("personalWorkEndTime")?.value || "").trim();
+      let endAt = null;
+      if (manualEndStr) {
+        endAt = parseTimeOnDate(manualEndStr, nowDate);
+        if (endAt !== null && endAt <= nowTs) {
+          showToast("종료시간은 현재 시각 이후로 입력해 주세요.", "warn");
+          return;
         }
-      : {
-          workStatusOptionId: "",
-          workStatus: "",
-          workStatusStartedAt: null,
-          workStatusAutoReleaseMin: 0
-        };
+      }
+      updatedFields = {
+        workStatusOptionId: opt.id,
+        workStatus: opt.label,
+        workStatusMode: "manual",
+        workStatusStartedAt: nowTs,
+        workStatusEndAt: endAt,
+        workStatusAutoReleaseMin: 0,
+        workStatusStartLabel: "",
+        workStatusEndLabel: ""
+      };
+    } else {
+      const min = Math.max(5, Number(opt.autoReleaseMinutes) || 60);
+      updatedFields = {
+        workStatusOptionId: opt.id,
+        workStatus: opt.label,
+        workStatusMode: "duration",
+        workStatusStartedAt: nowTs,
+        workStatusEndAt: nowTs + min * 60000,
+        workStatusAutoReleaseMin: min,
+        workStatusStartLabel: "",
+        workStatusEndLabel: ""
+      };
+    }
 
     try {
       if (state.isFirebase && fb) {
@@ -2629,10 +2748,7 @@ function bindEvents() {
         renderAll();
       }
       if (opt) {
-        const endStr = updatedFields.workStatusAutoReleaseMin > 0
-          ? formatHHMM(nowTs + updatedFields.workStatusAutoReleaseMin * 60000)
-          : "미정";
-        showToast(`작업중 적용: ${opt.label} (${formatHHMM(nowTs)} ~ ${endStr})`, "success");
+        showToast(`작업중 적용: ${opt.label} (${getStaffWorkTimeDisplay(updatedFields)})`, "success");
       } else {
         showToast("작업중 상태가 해제되었습니다.", "info");
       }
@@ -2642,22 +2758,40 @@ function bindEvents() {
     }
   });
 
-  // 전체설정 작업중 옵션 추가 / 삭제
+  // 전체설정 작업중 옵션 추가 / 모드 변경 / 삭제
   document.getElementById("addWorkStatusOptionBtn")?.addEventListener("click", () => {
     const wsListEl = document.getElementById("adminWorkStatusList");
     if (!wsListEl) return;
     const empty = wsListEl.querySelector(".empty-state");
     if (empty) empty.remove();
-    const row = document.createElement("div");
-    row.className = "admin-work-status-row";
-    row.dataset.wsId = `ws_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-    row.innerHTML = `
-      <input type="text" class="cfg-ws-label" value="" placeholder="예: 정리작업" />
-      <input type="number" class="cfg-ws-min" min="0" max="1440" step="5" value="60" placeholder="분 (0=수동)" title="자동 해제 시간(분, 0=수동 해제)" />
-      <button type="button" class="btn-danger-sm" data-remove-ws>삭제</button>
-    `;
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = buildAdminWorkStatusRowHtml({
+      id: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      label: "",
+      mode: "duration",
+      autoReleaseMinutes: 60,
+      fixedStart: "08:00",
+      fixedEnd: "17:00"
+    });
+    const row = wrapper.firstElementChild;
     wsListEl.appendChild(row);
     row.querySelector(".cfg-ws-label")?.focus();
+  });
+
+  document.getElementById("adminWorkStatusList")?.addEventListener("change", (e) => {
+    const modeSel = e.target.closest(".cfg-ws-mode");
+    if (!modeSel) return;
+    const row = modeSel.closest(".admin-work-status-row");
+    const detail = row?.querySelector(".ws-mode-detail");
+    if (!detail) return;
+    const mode = modeSel.value;
+    if (mode === "fixed") {
+      detail.innerHTML = `<input type="time" class="cfg-ws-fixed-start" value="08:00" title="고정 시작시간" /><span>~</span><input type="time" class="cfg-ws-fixed-end" value="17:00" title="고정 종료시간" />`;
+    } else if (mode === "duration") {
+      detail.innerHTML = `<input type="number" class="cfg-ws-min" min="5" max="1440" step="5" value="60" title="자동 해제 시간(분)" /><span class="ws-mode-note">분 후 자동 해제</span>`;
+    } else {
+      detail.innerHTML = `<span class="ws-mode-note">개인이 종료시간 직접 입력 (미입력 시 미정)</span>`;
+    }
   });
 
   document.getElementById("adminWorkStatusList")?.addEventListener("click", (e) => {
@@ -2714,11 +2848,19 @@ function bindEvents() {
       defaultBg: document.getElementById("cfgDefaultBg").value,
       defaultText: document.getElementById("cfgDefaultText").value,
       workStatusOptions: Array.from(document.querySelectorAll("#adminWorkStatusList .admin-work-status-row"))
-        .map((row, idx) => ({
-          id: row.dataset.wsId || `ws_${Date.now()}_${idx}`,
-          label: (row.querySelector(".cfg-ws-label")?.value || "").trim(),
-          autoReleaseMinutes: Math.max(0, Math.min(1440, Number(row.querySelector(".cfg-ws-min")?.value) || 0))
-        }))
+        .map((row, idx) => {
+          const mode = row.querySelector(".cfg-ws-mode")?.value || "duration";
+          return {
+            id: row.dataset.wsId || `ws_${Date.now()}_${idx}`,
+            label: (row.querySelector(".cfg-ws-label")?.value || "").trim(),
+            mode,
+            autoReleaseMinutes: mode === "duration"
+              ? Math.max(5, Math.min(1440, Number(row.querySelector(".cfg-ws-min")?.value) || 60))
+              : 0,
+            fixedStart: row.querySelector(".cfg-ws-fixed-start")?.value || "08:00",
+            fixedEnd: row.querySelector(".cfg-ws-fixed-end")?.value || "17:00"
+          };
+        })
         .filter((opt) => opt.label),
       buttons
     };
