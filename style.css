@@ -964,6 +964,10 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   padding-bottom: 16px;
 }
 
+.app-shell.kiosk-fullscreen .dashboard-lists {
+  grid-template-columns: 1fr;
+}
+
 .app-shell.kiosk-fullscreen .top-header,
 .app-shell.kiosk-fullscreen .bottom-nav,
 .app-shell.kiosk-fullscreen .info-banner,
