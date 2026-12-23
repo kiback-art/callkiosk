@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=29" />
+  <link rel="stylesheet" href="./style.css?v=30" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -116,6 +116,14 @@
                 <ul id="mainActiveList" class="ticket-mini-list"></ul>
               </div>
             </div>
+
+            <div class="dash-col dash-working-panel">
+              <div class="dash-working-header">
+                <h3 class="dash-col-title working">작업중 리스트</h3>
+                <span id="workingCountBadge" class="working-count-badge">0</span>
+              </div>
+              <ul id="mainWorkingList" class="working-card-grid"></ul>
+            </div>
           </div>
         </div>
       </section>
@@ -191,6 +199,23 @@
             </label>
             <div class="form-actions">
               <button type="submit" class="btn-primary">개인설정 저장</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card mt-16" id="personalWorkStatusCard">
+          <h2>현재 작업 상태</h2>
+          <p class="muted">담당자 등록 잠금을 풀지 않고도 언제든 작업중 상태를 변경할 수 있습니다. 작업중이어도 티켓 알림과 응대는 그대로 동작합니다.</p>
+          <form id="personalWorkStatusForm" class="form-stack">
+            <label class="form-field">
+              <span>작업 상태 선택</span>
+              <select id="personalWorkStatusSelect">
+                <option value="">없음 (해제)</option>
+              </select>
+            </label>
+            <p id="personalWorkStatusCurrent" class="field-hint"></p>
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">작업 상태 적용</button>
             </div>
           </form>
         </div>
@@ -328,6 +353,14 @@
 
             <h3 class="mt-16">개별 버튼 구성</h3>
             <div id="adminButtonList" class="admin-button-list"></div>
+
+            <hr class="divider" />
+            <div class="panel-header wrap" style="margin-bottom:8px;">
+              <h3 style="margin:0;">작업중 옵션 관리</h3>
+              <button type="button" id="addWorkStatusOptionBtn" class="btn-secondary">+ 옵션 추가</button>
+            </div>
+            <p class="field-hint" style="margin-top:0;">자동 해제 시간을 <code>0</code>분으로 두면 수동 해제 전까지 유지되며, 현황판에 <code>시작 ~ 미정</code>으로 표시됩니다. 변경 후 상단 <strong>설정 저장 (동기화)</strong>를 눌러 주세요.</p>
+            <div id="adminWorkStatusList" class="admin-work-status-list"></div>
 
             <hr class="divider" />
             <h3>접수 일시중지 및 반복 시간 설정</h3>
@@ -567,6 +600,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=29"></script>
+  <script type="module" src="./app.js?v=30"></script>
 </body>
 </html>
