@@ -9,7 +9,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v34";
+const APP_VERSION = "v35";
 
 const DEFAULT_GROUPS = [
   { id: "grp_mech", name: "기계자재팀", staffIds: ["stf_1"] },
@@ -304,6 +304,15 @@ let requestModalIssued = true;
 let currentRequestModalToken = "";
 let lastTicketRefreshAt = 0;
 
+function sortStaffList(list) {
+  return [...list].sort((a, b) => {
+    const ao = Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : 9999;
+    const bo = Number.isFinite(Number(b.sortOrder)) ? Number(b.sortOrder) : 9999;
+    if (ao !== bo) return ao - bo;
+    return String(a.name || "").localeCompare(String(b.name || ""), "ko");
+  });
+}
+
 async function initDataLayer() {
   if (initDataLayerPromise) return initDataLayerPromise;
   initDataLayerPromise = (async () => {
@@ -421,7 +430,7 @@ function subscribeFirebaseRealtime() {
       DEFAULT_STAFF.forEach((s) => fb.setDoc(fb.doc(fb.db, COLLECTIONS.STAFF, s.id), s).catch(() => {}));
       return;
     }
-    state.staff = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    state.staff = sortStaffList(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     if (state.notifyEnabled && state.fcmToken && groupsLoadedFromServer) {
       syncPushTokenMetadata();
     }
@@ -451,7 +460,7 @@ function initDemoMode() {
   const saved = safeStorageGet(STORAGE_KEYS.DEMO_STATE, null);
   if (saved) {
     state.groups = saved.groups || structuredClone(DEFAULT_GROUPS);
-    state.staff = saved.staff || structuredClone(DEFAULT_STAFF);
+    state.staff = sortStaffList(saved.staff || structuredClone(DEFAULT_STAFF));
     state.settings = { ...DEFAULT_SETTINGS, ...(saved.settings || {}) };
     state.tickets = saved.tickets || [];
   } else {
@@ -1903,14 +1912,20 @@ function renderAdminView() {
   stfList.innerHTML = state.staff.length
     ? state.staff
         .map(
-          (s) => `
+          (s, idx) => `
           <div class="admin-item-row">
             <div class="admin-item-inline">
-              <span>
-                <strong>${escapeHtml(s.name)}</strong> (${escapeHtml(s.role || "담당자")} · ${escapeHtml(s.phone || "-")})
-                ${s.claimedByDeviceId ? `<span class="pill pill-live" style="margin-left:6px;">기기 등록됨</span>` : `<span class="pill" style="margin-left:6px;">미등록</span>`}
-              </span>
-              <div style="display:flex;gap:6px;">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;">
+                <span class="staff-order-btns">
+                  <button type="button" class="btn-order-sm" data-move-staff="up" data-staff-id="${escapeHtml(s.id)}" ${idx === 0 ? "disabled" : ""} title="위로 이동" aria-label="위로 이동">▲</button>
+                  <button type="button" class="btn-order-sm" data-move-staff="down" data-staff-id="${escapeHtml(s.id)}" ${idx === state.staff.length - 1 ? "disabled" : ""} title="아래로 이동" aria-label="아래로 이동">▼</button>
+                </span>
+                <span>
+                  <strong>${escapeHtml(s.name)}</strong> (${escapeHtml(s.role || "담당자")} · ${escapeHtml(s.phone || "-")})
+                  ${s.claimedByDeviceId ? `<span class="pill pill-live" style="margin-left:6px;">기기 등록됨</span>` : `<span class="pill" style="margin-left:6px;">미등록</span>`}
+                </span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 ${s.claimedByDeviceId ? `<button type="button" class="btn-secondary" data-unlock-staff="${escapeHtml(s.id)}">기기 잠금 해제</button>` : ""}
                 <button type="button" class="btn-danger" data-delete-staff="${escapeHtml(s.id)}">삭제</button>
               </div>
@@ -2928,7 +2943,8 @@ function bindEvents() {
       id: `stf_${Date.now()}`,
       name,
       role: document.getElementById("newStaffRole").value.trim(),
-      phone: document.getElementById("newStaffPhone").value.trim()
+      phone: document.getElementById("newStaffPhone").value.trim(),
+      sortOrder: state.staff.length
     });
     e.target.reset();
     renderAdminView();
@@ -2936,6 +2952,39 @@ function bindEvents() {
   });
 
   document.getElementById("adminStaffList").addEventListener("click", async (e) => {
+    const moveBtn = e.target.closest("[data-move-staff]");
+    if (moveBtn) {
+      const sid = moveBtn.dataset.staffId;
+      const dir = moveBtn.dataset.moveStaff;
+      const idx = state.staff.findIndex((s) => s.id === sid);
+      if (idx === -1) return;
+      const swapIdx = dir === "up" ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= state.staff.length) return;
+
+      const reordered = [...state.staff];
+      [reordered[idx], reordered[swapIdx]] = [reordered[swapIdx], reordered[idx]];
+      reordered.forEach((s, i) => { s.sortOrder = i; });
+      state.staff = reordered;
+      renderAll();
+
+      try {
+        if (state.isFirebase && fb) {
+          await Promise.all(
+            reordered.map((s, i) =>
+              fb.updateDoc(fb.doc(fb.db, COLLECTIONS.STAFF, s.id), { sortOrder: i })
+            )
+          );
+        } else {
+          persistDemoState();
+        }
+        showToast("담당자 순서가 변경되었습니다.", "success");
+      } catch (err) {
+        console.error("담당자 순서 저장 오류:", err);
+        showToast("순서 저장에 실패했습니다. 네트워크를 확인해 주세요.", "danger");
+      }
+      return;
+    }
+
     const unlockBtn = e.target.closest("[data-unlock-staff]");
     if (unlockBtn) {
       const sid = unlockBtn.dataset.unlockStaff;

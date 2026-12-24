@@ -1403,3 +1403,35 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   font-size: clamp(0.64rem, 2.2vw, 0.74rem);
   padding: 2px 6px;
 }
+
+/* 전체설정 담당자 순서 이동 버튼 */
+.staff-order-btns {
+  display: inline-flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.btn-order-sm {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: #334155;
+  cursor: pointer;
+}
+
+.btn-order-sm:hover:not(:disabled) {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+.btn-order-sm:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
