@@ -2,14 +2,14 @@ import {
   FIREBASE_CONFIG,
   FCM_VAPID_KEY,
   COLLECTIONS,
-  TIMING,
-  ADMIN_PASSWORD
+  TIMING
 } from "./firebase-config.js";
 
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v35";
+const APP_VERSION = "v36";
+const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
   { id: "grp_mech", name: "기계자재팀", staffIds: ["stf_1"] },
@@ -318,10 +318,11 @@ async function initDataLayer() {
   initDataLayerPromise = (async () => {
     if (state.isFirebase) {
       try {
-        const [appMod, fsMod, msgMod] = await Promise.all([
+        const [appMod, fsMod, msgMod, authMod] = await Promise.all([
           import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
           import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"),
-          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js")
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js"),
+          import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js")
         ]);
         const app = appMod.initializeApp(FIREBASE_CONFIG);
         let db;
@@ -332,7 +333,8 @@ async function initDataLayer() {
         } catch {
           db = fsMod.getFirestore(app);
         }
-        fb = { ...fsMod, ...msgMod, app, db };
+        const auth = authMod.getAuth(app);
+        fb = { ...fsMod, ...msgMod, ...authMod, app, db, auth };
 
         subscribeFirebaseRealtime();
         return;
@@ -2566,11 +2568,32 @@ function bindEvents() {
     showToast(`${staff.name} 님이 이 기기에 등록되었습니다. (변경 불가)`, "success");
   });
 
-  // 전체설정 / 전체화면 해제 비밀번호 확인
-  document.getElementById("passwordForm").addEventListener("submit", (e) => {
+  // 전체설정 / 전체화면 해제 비밀번호 확인 (Firebase Authentication 서버 검증)
+  document.getElementById("passwordForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.getElementById("adminPasswordInput").value;
-    if (input === ADMIN_PASSWORD) {
+    const errEl = document.getElementById("passwordErrorMsg");
+    const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
+    const origText = submitBtn ? submitBtn.textContent : "";
+    errEl.classList.add("hidden");
+
+    if (!state.isFirebase) {
+      errEl.textContent = "서버(Firebase) 연결 상태에서 관리자 로그인을 이용해 주세요.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "확인 중...";
+    }
+
+    try {
+      const ready = await ensureFirebaseReady();
+      if (!ready || !fb || !fb.signInWithEmailAndPassword || !fb.auth) {
+        throw new Error("AUTH_NOT_READY");
+      }
+      await fb.signInWithEmailAndPassword(fb.auth, ADMIN_EMAIL, input);
       const action = state.pendingPasswordAction;
       state.pendingPasswordAction = null;
       closeModal("passwordModal");
@@ -2582,8 +2605,22 @@ function bindEvents() {
         state.adminUnlocked = true;
         switchView("admin");
       }
-    } else {
-      document.getElementById("passwordErrorMsg").classList.remove("hidden");
+    } catch (err) {
+      console.warn("관리자 인증 실패:", err && err.code ? err.code : err);
+      const code = err && err.code ? err.code : "";
+      if (code === "auth/too-many-requests") {
+        errEl.textContent = "시도 횟수가 많습니다. 잠시 후 다시 시도해 주세요.";
+      } else if (code === "auth/network-request-failed" || (err && err.message === "AUTH_NOT_READY")) {
+        errEl.textContent = "네트워크 연결을 확인한 뒤 다시 시도해 주세요.";
+      } else {
+        errEl.textContent = "비밀번호가 일치하지 않습니다.";
+      }
+      errEl.classList.remove("hidden");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = origText;
+      }
     }
   });
 
