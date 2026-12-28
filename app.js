@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v42";
+const APP_VERSION = "v43";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -3233,7 +3233,129 @@ async function bootstrap() {
     enableWebPush().catch(() => {});
   }
   startTimestampWatcher();
+  startFullscreenAutoScroll();
   startKioskKeepAlive();
+}
+
+
+/* ============================================================================
+ * 키오스크 전체화면 대기중·출고중 리스트 자동 롤링 스크롤
+ * (시작점/도착점 3초 정지, 부드러운 이동, 터치/마우스 시 일시정지)
+ * ============================================================================ */
+let __autoScrollStarted = false;
+function startFullscreenAutoScroll() {
+  if (__autoScrollStarted) return;
+  __autoScrollStarted = true;
+
+  const PAUSE_MS = 3000;
+  const DOWN_PX_PER_SEC = 28;
+  const UP_PX_PER_SEC = 85;
+  const listIds = ["mainWaitingList", "mainActiveList"];
+  const trackers = {};
+
+  for (const id of listIds) {
+    trackers[id] = {
+      phase: "pauseTop",
+      pauseUntil: 0,
+      pos: 0,
+      userPaused: false,
+      resumeAfter: 0,
+      boundEl: null
+    };
+  }
+
+  let lastTs = performance.now();
+
+  function tick(now) {
+    const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+    lastTs = now;
+
+    for (const id of listIds) {
+      const el = document.getElementById(id);
+      const tr = trackers[id];
+      if (!el) continue;
+
+      if (tr.boundEl !== el) {
+        tr.boundEl = el;
+        el.addEventListener("pointerenter", () => { tr.userPaused = true; });
+        el.addEventListener("pointerleave", () => {
+          tr.userPaused = false;
+          tr.resumeAfter = performance.now() + 800;
+          tr.pos = el.scrollTop;
+        });
+        el.addEventListener("touchstart", () => { tr.userPaused = true; }, { passive: true });
+        el.addEventListener("touchend", () => {
+          tr.userPaused = false;
+          tr.resumeAfter = performance.now() + 2000;
+          tr.pos = el.scrollTop;
+        }, { passive: true });
+      }
+
+      if (!state.isKioskFullscreen) {
+        if (el.scrollTop !== 0) el.scrollTop = 0;
+        tr.pos = 0;
+        tr.phase = "pauseTop";
+        tr.pauseUntil = 0;
+        continue;
+      }
+
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      if (maxScroll <= 4) {
+        if (el.scrollTop !== 0) el.scrollTop = 0;
+        tr.pos = 0;
+        tr.phase = "pauseTop";
+        tr.pauseUntil = 0;
+        continue;
+      }
+
+      if (tr.userPaused || now < tr.resumeAfter) {
+        tr.pos = el.scrollTop;
+        continue;
+      }
+
+      if (tr.pos > maxScroll) tr.pos = maxScroll;
+
+      if (tr.phase === "pauseTop") {
+        if (!tr.pauseUntil) tr.pauseUntil = now + PAUSE_MS;
+        tr.pos = 0;
+        el.scrollTop = 0;
+        if (now >= tr.pauseUntil) {
+          tr.phase = "down";
+          tr.pauseUntil = 0;
+        }
+      } else if (tr.phase === "down") {
+        tr.pos += DOWN_PX_PER_SEC * dt;
+        if (tr.pos >= maxScroll) {
+          tr.pos = maxScroll;
+          el.scrollTop = maxScroll;
+          tr.phase = "pauseBottom";
+          tr.pauseUntil = now + PAUSE_MS;
+        } else {
+          el.scrollTop = tr.pos;
+        }
+      } else if (tr.phase === "pauseBottom") {
+        el.scrollTop = maxScroll;
+        if (now >= tr.pauseUntil) {
+          tr.phase = "up";
+          tr.pauseUntil = 0;
+        }
+      } else if (tr.phase === "up") {
+        tr.pos -= UP_PX_PER_SEC * dt;
+        if (tr.pos <= 0) {
+          tr.pos = 0;
+          el.scrollTop = 0;
+          tr.phase = "pauseTop";
+          tr.pauseUntil = now + PAUSE_MS;
+        } else {
+          el.scrollTop = tr.pos;
+        }
+      }
+    }
+
+    requestAnimationFrame(tick);
+  }
+
+  requestAnimationFrame(tick);
 }
 
 if (!window.__kioskAppBootstrapped) {

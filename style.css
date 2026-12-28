@@ -1026,6 +1026,12 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.app-shell.kiosk-fullscreen .ticket-mini-list::-webkit-scrollbar {
+  display: none;
 }
 
 .app-shell.kiosk-fullscreen .dash-working-panel {
