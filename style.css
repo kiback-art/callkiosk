@@ -884,6 +884,15 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   font-size: 0.85rem;
 }
 
+.kiosk-dashboard-panel .empty-state {
+  min-height: 38px;
+  padding: 8px;
+  font-size: 0.82rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* 수량 선택 버튼 그룹 & 연락처 링크 & 하단 안내 문구 */
 .qty-btn-grid {
   display: grid;
