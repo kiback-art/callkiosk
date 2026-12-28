@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=39" />
+  <link rel="stylesheet" href="./style.css?v=40" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -117,7 +117,7 @@
               </div>
             </div>
 
-            <div class="dash-col dash-working-panel">
+            <div class="dash-col dash-working-panel" id="mainWorkingPanel">
               <div class="dash-working-header">
                 <h3 class="dash-col-title working">작업중 리스트</h3>
                 <span id="workingCountBadge" class="working-count-badge">0</span>
@@ -338,6 +338,13 @@
                 <select id="cfgAutoCompleteOnNext">
                   <option value="on">ON (1명당 1건만 유지)</option>
                   <option value="off">OFF (동시 다건 접수 허용)</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>실시간 현황판 '작업중 리스트' 표시</span>
+                <select id="cfgWorkingListEnabled">
+                  <option value="on">ON (표시)</option>
+                  <option value="off">OFF (숨김)</option>
                 </select>
               </label>
               <label class="form-field" style="grid-column: 1 / -1;">
@@ -604,6 +611,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=39"></script>
+  <script type="module" src="./app.js?v=40"></script>
 </body>
 </html>

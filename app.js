@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v39";
+const APP_VERSION = "v40";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -28,6 +28,7 @@ const DEFAULT_SETTINGS = {
   dashboardSubtitle: "호출 번호와 담당자 연락처를 확인하세요.",
   assignButtonEnabled: false,
   autoCompleteOnNext: true,
+  workingListEnabled: true,
   promptTitle: "수령하실 자재 구분을 선택하세요",
   promptSubtitle: "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
   phoneHintText: "전화번호 입력시 빠른 출고가 가능합니다",
@@ -1435,7 +1436,10 @@ function getActiveWorkingStaff(now = Date.now()) {
 function renderWorkingList(now = Date.now()) {
   const listEl = document.getElementById("mainWorkingList");
   const badgeEl = document.getElementById("workingCountBadge");
-  if (!listEl) return;
+  const panelEl = document.getElementById("mainWorkingPanel") || listEl?.closest(".dash-working-panel");
+  const isEnabled = state.settings.workingListEnabled !== false;
+  if (panelEl) panelEl.classList.toggle("hidden", !isEnabled);
+  if (!isEnabled || !listEl) return;
   const working = getActiveWorkingStaff(now);
   if (badgeEl) badgeEl.textContent = String(working.length);
   listEl.innerHTML = working.length
@@ -1792,6 +1796,8 @@ function renderAdminView() {
   if (cfgAssignEl) cfgAssignEl.value = cfg.assignButtonEnabled ? "on" : "off";
   const cfgAutoNextEl = document.getElementById("cfgAutoCompleteOnNext");
   if (cfgAutoNextEl) cfgAutoNextEl.value = cfg.autoCompleteOnNext === false ? "off" : "on";
+  const cfgWorkingListEl = document.getElementById("cfgWorkingListEnabled");
+  if (cfgWorkingListEl) cfgWorkingListEl.value = cfg.workingListEnabled === false ? "off" : "on";
   document.getElementById("cfgPromptTitle").value = cfg.promptTitle;
   document.getElementById("cfgPromptSubtitle").value = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
   document.getElementById("cfgPhoneHintText").value = cfg.phoneHintText || DEFAULT_SETTINGS.phoneHintText;
@@ -2886,6 +2892,7 @@ function bindEvents() {
       dashboardSubtitle: (document.getElementById("cfgDashboardSubtitle")?.value || "").trim(),
       assignButtonEnabled: document.getElementById("cfgAssignButtonEnabled")?.value === "on",
       autoCompleteOnNext: document.getElementById("cfgAutoCompleteOnNext")?.value !== "off",
+      workingListEnabled: document.getElementById("cfgWorkingListEnabled")?.value !== "off",
       promptTitle: document.getElementById("cfgPromptTitle").value.trim() || "수령하실 자재 구분을 선택하세요",
       promptSubtitle: document.getElementById("cfgPromptSubtitle").value.trim() || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
       phoneHintText: document.getElementById("cfgPhoneHintText").value.trim() || DEFAULT_SETTINGS.phoneHintText,
