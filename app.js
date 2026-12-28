@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v36";
+const APP_VERSION = "v37";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -2191,9 +2191,12 @@ function bindEvents() {
     const isUrgent = document.getElementById("reqIsUrgent").checked;
     const targetGid = isUrgent ? (btn.urgentGroupId || btn.groupId) : btn.groupId;
     const grp = state.groups.find((g) => g.id === targetGid);
-    document.getElementById("reqGroupName").textContent = isUrgent
-      ? `${grp?.name || "미지정"} (지게차)`
-      : (grp?.name || "미지정");
+    const reqGroupNameEl = document.getElementById("reqGroupName");
+    if (reqGroupNameEl) {
+      reqGroupNameEl.textContent = isUrgent
+        ? `${grp?.name || "미지정"} (지게차)`
+        : (grp?.name || "미지정");
+    }
   }
 
   document.getElementById("reqIsUrgent").addEventListener("change", updateRequestModalGroupDisplay);
@@ -2216,7 +2219,10 @@ function bindEvents() {
     const btn = state.settings.buttons.find((b) => b.id === btnEl.dataset.requestBtn);
     if (!btn) return;
     document.getElementById("reqButtonId").value = btn.id;
-    document.getElementById("reqButtonName").textContent = btn.label;
+    const reqTitleEl = document.getElementById("requestModalTitle");
+    if (reqTitleEl) {
+      reqTitleEl.textContent = `${btn.label}수령요청`;
+    }
 
     const opts = (state.settings.quantityOptions && state.settings.quantityOptions.length)
       ? state.settings.quantityOptions

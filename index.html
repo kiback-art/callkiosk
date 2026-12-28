@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=36" />
+  <link rel="stylesheet" href="./style.css?v=37" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -445,9 +445,6 @@
       </div>
       <form id="requestForm" class="form-stack">
         <input type="hidden" id="reqButtonId" />
-        <div class="selected-btn-summary">
-          선택 항목: <strong id="reqButtonName">-</strong> (<span id="reqGroupName">-</span>)
-        </div>
         <div class="form-field">
           <span>출고 요청 자재 수량 <strong class="req">*</strong></span>
           <input type="hidden" id="reqQuantity" value="" />
@@ -607,6 +604,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=36"></script>
+  <script type="module" src="./app.js?v=37"></script>
 </body>
 </html>
