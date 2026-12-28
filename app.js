@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v40";
+const APP_VERSION = "v41";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -25,6 +25,8 @@ const DEFAULT_STAFF = [
 
 const DEFAULT_SETTINGS = {
   dashboardTitle: "실시간 현황판",
+  dashboardTitleScale: 100,
+  promptTitleScale: 100,
   dashboardSubtitle: "호출 번호와 담당자 연락처를 확인하세요.",
   assignButtonEnabled: false,
   autoCompleteOnNext: true,
@@ -43,6 +45,7 @@ const DEFAULT_SETTINGS = {
   historyLimit: 20,
   autoCompleteMinutes: 5,
   alertSound: "chime",
+  alertVolume: 100,
   pauseModeEnabled: false,
   pauseScheduleEnabled: false,
   pauseStartTime: "12:00",
@@ -246,13 +249,14 @@ function playToneSequence(ctx, notes, wave = "sine", peakGain = 0.12) {
   }
 }
 
-function playAlertTone(isUrgent = false, soundTypeOverride = null) {
+function playAlertTone(isUrgent = false, soundTypeOverride = null, volumeOverride = null) {
   if (!soundTypeOverride && state.personal.soundEnabled === false) return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
     const kind = soundTypeOverride || state.settings.alertSound || "chime";
-    const gain = isUrgent ? 0.16 : 0.12;
+    const volPct = Math.max(100, Math.min(300, Number(volumeOverride ?? state.settings.alertVolume) || 100));
+    const gain = Math.min(0.9, (isUrgent ? 0.16 : 0.12) * (volPct / 100));
     if (kind === "bell") {
       playToneSequence(ctx, isUrgent ? [[880, 0.18], [659, 0.22], [880, 0.22]] : [[784, 0.2], [587, 0.3]], "triangle", gain);
     } else if (kind === "beep") {
@@ -1491,9 +1495,15 @@ function buildAdminWorkStatusRowHtml(opt = {}) {
 
 function renderMainView() {
   const cfg = state.settings;
-  document.getElementById("kioskPromptTitle").textContent = cfg.promptTitle;
+  const promptTitleEl = document.getElementById("kioskPromptTitle");
+  promptTitleEl.textContent = cfg.promptTitle;
+  const promptScale = Math.max(100, Math.min(200, Number(cfg.promptTitleScale) || 100));
+  promptTitleEl.style.fontSize = `${(1.15 * (promptScale / 100)).toFixed(3)}rem`;
   document.getElementById("kioskPromptSubtitle").textContent = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
-  document.getElementById("dashboardTitle").textContent = cfg.dashboardTitle;
+  const dashTitleEl = document.getElementById("dashboardTitle");
+  dashTitleEl.textContent = cfg.dashboardTitle;
+  const dashScale = Math.max(100, Math.min(200, Number(cfg.dashboardTitleScale) || 100));
+  dashTitleEl.style.fontSize = `${(1.15 * (dashScale / 100)).toFixed(3)}rem`;
   const dashSubEl = document.getElementById("dashboardSubtitle");
   if (dashSubEl) dashSubEl.textContent = (cfg.dashboardSubtitle || "").trim();
   document.getElementById("labelWaitingCount").textContent = cfg.waitingLabel;
@@ -1513,7 +1523,7 @@ function renderMainView() {
 
   const grid = document.getElementById("kioskButtonGrid");
   grid.style.visibility = settingsLoadedFromServerOrCache ? "visible" : "hidden";
-  grid.style.gridTemplateColumns = `repeat(${Math.max(1, Math.min(4, Number(cfg.gridCols) || 2))}, minmax(0, 1fr))`;
+  grid.style.gridTemplateColumns = `repeat(${Math.max(1, Math.min(6, Number(cfg.gridCols) || 2))}, minmax(0, 1fr))`;
 
   const activeButtons = (cfg.buttons || []).slice(0, Number(cfg.buttonCount) || 4);
   grid.innerHTML = activeButtons
@@ -1790,6 +1800,8 @@ function renderAdminView() {
   if (startEl && !startEl.value) startEl.value = toLocalDateStr();
   if (endEl && !endEl.value) endEl.value = toLocalDateStr();
   document.getElementById("cfgDashboardTitle").value = cfg.dashboardTitle;
+  const cfgDashScaleEl = document.getElementById("cfgDashboardTitleScale");
+  if (cfgDashScaleEl) cfgDashScaleEl.value = String(cfg.dashboardTitleScale || 100);
   const cfgDashSubEl = document.getElementById("cfgDashboardSubtitle");
   if (cfgDashSubEl) cfgDashSubEl.value = cfg.dashboardSubtitle ?? "";
   const cfgAssignEl = document.getElementById("cfgAssignButtonEnabled");
@@ -1799,6 +1811,8 @@ function renderAdminView() {
   const cfgWorkingListEl = document.getElementById("cfgWorkingListEnabled");
   if (cfgWorkingListEl) cfgWorkingListEl.value = cfg.workingListEnabled === false ? "off" : "on";
   document.getElementById("cfgPromptTitle").value = cfg.promptTitle;
+  const cfgPromptScaleEl = document.getElementById("cfgPromptTitleScale");
+  if (cfgPromptScaleEl) cfgPromptScaleEl.value = String(cfg.promptTitleScale || 100);
   document.getElementById("cfgPromptSubtitle").value = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
   document.getElementById("cfgPhoneHintText").value = cfg.phoneHintText || DEFAULT_SETTINGS.phoneHintText;
   document.getElementById("cfgQuantityOptions").value = (cfg.quantityOptions || DEFAULT_SETTINGS.quantityOptions).join(", ");
@@ -1814,6 +1828,8 @@ function renderAdminView() {
   document.getElementById("cfgHistoryLimit").value = cfg.historyLimit ?? 20;
   document.getElementById("cfgAutoCompleteMinutes").value = cfg.autoCompleteMinutes ?? 5;
   document.getElementById("cfgAlertSound").value = cfg.alertSound || "chime";
+  const cfgVolEl = document.getElementById("cfgAlertVolume");
+  if (cfgVolEl) cfgVolEl.value = String(cfg.alertVolume || 100);
   document.getElementById("cfgPauseModeEnabled").value = cfg.pauseModeEnabled ? "on" : "off";
   document.getElementById("cfgPauseScheduleEnabled").value = cfg.pauseScheduleEnabled ? "on" : "off";
   document.getElementById("cfgPauseStartTime").value = cfg.pauseStartTime || "12:00";
@@ -2720,7 +2736,8 @@ function bindEvents() {
   // 알림 소리 미리듣기
   document.getElementById("testAlertSoundBtn")?.addEventListener("click", () => {
     const soundKind = document.getElementById("cfgAlertSound").value || "chime";
-    playAlertTone(false, soundKind);
+    const vol = Number(document.getElementById("cfgAlertVolume")?.value) || 100;
+    playAlertTone(false, soundKind, vol);
   });
 
   // 개인설정 작업중 드롭다운 변경 시 수동해제 종료시간 입력칸 표시/숨김
@@ -2889,11 +2906,13 @@ function bindEvents() {
 
     const newSettings = {
       dashboardTitle: document.getElementById("cfgDashboardTitle").value.trim() || "실시간 현황판",
+      dashboardTitleScale: Number(document.getElementById("cfgDashboardTitleScale")?.value) || 100,
       dashboardSubtitle: (document.getElementById("cfgDashboardSubtitle")?.value || "").trim(),
       assignButtonEnabled: document.getElementById("cfgAssignButtonEnabled")?.value === "on",
       autoCompleteOnNext: document.getElementById("cfgAutoCompleteOnNext")?.value !== "off",
       workingListEnabled: document.getElementById("cfgWorkingListEnabled")?.value !== "off",
       promptTitle: document.getElementById("cfgPromptTitle").value.trim() || "수령하실 자재 구분을 선택하세요",
+      promptTitleScale: Number(document.getElementById("cfgPromptTitleScale")?.value) || 100,
       promptSubtitle: document.getElementById("cfgPromptSubtitle").value.trim() || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
       phoneHintText: document.getElementById("cfgPhoneHintText").value.trim() || DEFAULT_SETTINGS.phoneHintText,
       quantityOptions: document.getElementById("cfgQuantityOptions").value
@@ -2910,6 +2929,7 @@ function bindEvents() {
       historyLimit: Math.max(1, Math.min(200, Number(document.getElementById("cfgHistoryLimit").value) || 20)),
       autoCompleteMinutes: Math.max(1, Math.min(120, Number(document.getElementById("cfgAutoCompleteMinutes").value) || 5)),
       alertSound: document.getElementById("cfgAlertSound").value || "chime",
+      alertVolume: Number(document.getElementById("cfgAlertVolume")?.value) || 100,
       pauseModeEnabled: document.getElementById("cfgPauseModeEnabled").value === "on",
       pauseScheduleEnabled: document.getElementById("cfgPauseScheduleEnabled").value === "on",
       pauseStartTime: document.getElementById("cfgPauseStartTime").value || "12:00",

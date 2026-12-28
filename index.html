@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=40" />
+  <link rel="stylesheet" href="./style.css?v=41" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -241,8 +241,28 @@
                 <input type="text" id="cfgDashboardTitle" />
               </label>
               <label class="form-field">
+                <span>대시보드 제목 크기</span>
+                <select id="cfgDashboardTitleScale">
+                  <option value="100">기본 (100%)</option>
+                  <option value="125">크게 (125%)</option>
+                  <option value="150">더 크게 (150%)</option>
+                  <option value="175">매우 크게 (175%)</option>
+                  <option value="200">특대 (200%)</option>
+                </select>
+              </label>
+              <label class="form-field">
                 <span>메인 안내 제목</span>
                 <input type="text" id="cfgPromptTitle" />
+              </label>
+              <label class="form-field">
+                <span>메인 안내 제목 크기</span>
+                <select id="cfgPromptTitleScale">
+                  <option value="100">기본 (100%)</option>
+                  <option value="125">크게 (125%)</option>
+                  <option value="150">더 크게 (150%)</option>
+                  <option value="175">매우 크게 (175%)</option>
+                  <option value="200">특대 (200%)</option>
+                </select>
               </label>
               <label class="form-field">
                 <span>메인 보조 안내 문구</span>
@@ -284,6 +304,8 @@
                   <option value="2">2열</option>
                   <option value="3">3열</option>
                   <option value="4">4열</option>
+                  <option value="5">5열</option>
+                  <option value="6">6열</option>
                 </select>
               </label>
               <label class="form-field">
@@ -348,14 +370,19 @@
                 </select>
               </label>
               <label class="form-field" style="grid-column: 1 / -1;">
-                <span>알림 소리 종류 (5종)</span>
-                <div style="display:flex;gap:8px;align-items:center;">
-                  <select id="cfgAlertSound" style="flex:1;">
+                <span>알림 소리 종류 (5종) / 소리 크기</span>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <select id="cfgAlertSound" style="flex:1;min-width:160px;">
                     <option value="chime">1. 맑은 차임벨 (기본)</option>
                     <option value="bell">2. 딩동 안내벨</option>
                     <option value="beep">3. 전자 비프음</option>
                     <option value="pulse">4. 경쾌한 상승음</option>
                     <option value="siren">5. 강조 경보음</option>
+                  </select>
+                  <select id="cfgAlertVolume" style="width:120px;">
+                    <option value="100">100% (기본)</option>
+                    <option value="200">200%</option>
+                    <option value="300">300%</option>
                   </select>
                   <button type="button" id="testAlertSoundBtn" class="btn-secondary">미리듣기</button>
                 </div>
@@ -611,6 +638,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=40"></script>
+  <script type="module" src="./app.js?v=41"></script>
 </body>
 </html>
