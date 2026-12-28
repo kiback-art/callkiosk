@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v38";
+const APP_VERSION = "v39";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -1545,11 +1545,11 @@ function renderMainView() {
         .map((t) => {
           const elapsedMin = Math.floor((now - t.createdAt) / 60000);
           const delayLabel = elapsedMin >= 15
-            ? "15분 이상 지연"
+            ? "15분"
             : elapsedMin >= 10
-              ? "10분 지연"
+              ? "10분"
               : elapsedMin >= 5
-                ? "5분 지연"
+                ? "5분"
                 : "";
           const isDelayed = Boolean(delayLabel);
           let badgeHtml = "";
