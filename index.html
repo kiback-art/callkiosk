@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=41" />
+  <link rel="stylesheet" href="./style.css?v=42" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -241,8 +241,18 @@
                 <input type="text" id="cfgDashboardTitle" />
               </label>
               <label class="form-field">
-                <span>대시보드 제목 크기</span>
+                <span>대시보드 제목 크기 (평상시)</span>
                 <select id="cfgDashboardTitleScale">
+                  <option value="100">기본 (100%)</option>
+                  <option value="125">크게 (125%)</option>
+                  <option value="150">더 크게 (150%)</option>
+                  <option value="175">매우 크게 (175%)</option>
+                  <option value="200">특대 (200%)</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>대시보드 제목 크기 (전체화면시)</span>
+                <select id="cfgDashboardTitleScaleFullscreen">
                   <option value="100">기본 (100%)</option>
                   <option value="125">크게 (125%)</option>
                   <option value="150">더 크게 (150%)</option>
@@ -255,8 +265,18 @@
                 <input type="text" id="cfgPromptTitle" />
               </label>
               <label class="form-field">
-                <span>메인 안내 제목 크기</span>
+                <span>메인 안내 제목 크기 (평상시)</span>
                 <select id="cfgPromptTitleScale">
+                  <option value="100">기본 (100%)</option>
+                  <option value="125">크게 (125%)</option>
+                  <option value="150">더 크게 (150%)</option>
+                  <option value="175">매우 크게 (175%)</option>
+                  <option value="200">특대 (200%)</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>메인 안내 제목 크기 (전체화면시)</span>
+                <select id="cfgPromptTitleScaleFullscreen">
                   <option value="100">기본 (100%)</option>
                   <option value="125">크게 (125%)</option>
                   <option value="150">더 크게 (150%)</option>
@@ -298,8 +318,19 @@
                 <input type="number" id="cfgButtonCount" min="1" max="12" />
               </label>
               <label class="form-field">
-                <span>배치 열 규칙</span>
+                <span>배치 열 규칙 (평상시)</span>
                 <select id="cfgGridCols">
+                  <option value="1">1열</option>
+                  <option value="2">2열</option>
+                  <option value="3">3열</option>
+                  <option value="4">4열</option>
+                  <option value="5">5열</option>
+                  <option value="6">6열</option>
+                </select>
+              </label>
+              <label class="form-field">
+                <span>배치 열 규칙 (전체화면시)</span>
+                <select id="cfgGridColsFullscreen">
                   <option value="1">1열</option>
                   <option value="2">2열</option>
                   <option value="3">3열</option>
@@ -638,6 +669,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=41"></script>
+  <script type="module" src="./app.js?v=42"></script>
 </body>
 </html>

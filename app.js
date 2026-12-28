@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v41";
+const APP_VERSION = "v42";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -26,7 +26,9 @@ const DEFAULT_STAFF = [
 const DEFAULT_SETTINGS = {
   dashboardTitle: "실시간 현황판",
   dashboardTitleScale: 100,
+  dashboardTitleScaleFullscreen: 100,
   promptTitleScale: 100,
+  promptTitleScaleFullscreen: 100,
   dashboardSubtitle: "호출 번호와 담당자 연락처를 확인하세요.",
   assignButtonEnabled: false,
   autoCompleteOnNext: true,
@@ -39,6 +41,7 @@ const DEFAULT_SETTINGS = {
   activeLabel: "접수중",
   buttonCount: 4,
   gridCols: 2,
+  gridColsFullscreen: 2,
   buttonSize: "lg",
   buttonShape: "rounded",
   tenkeySize: "md",
@@ -1497,12 +1500,18 @@ function renderMainView() {
   const cfg = state.settings;
   const promptTitleEl = document.getElementById("kioskPromptTitle");
   promptTitleEl.textContent = cfg.promptTitle;
-  const promptScale = Math.max(100, Math.min(200, Number(cfg.promptTitleScale) || 100));
+  const rawPromptScale = state.isKioskFullscreen
+    ? (cfg.promptTitleScaleFullscreen ?? cfg.promptTitleScale)
+    : cfg.promptTitleScale;
+  const promptScale = Math.max(100, Math.min(200, Number(rawPromptScale) || 100));
   promptTitleEl.style.fontSize = `${(1.15 * (promptScale / 100)).toFixed(3)}rem`;
   document.getElementById("kioskPromptSubtitle").textContent = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
   const dashTitleEl = document.getElementById("dashboardTitle");
   dashTitleEl.textContent = cfg.dashboardTitle;
-  const dashScale = Math.max(100, Math.min(200, Number(cfg.dashboardTitleScale) || 100));
+  const rawDashScale = state.isKioskFullscreen
+    ? (cfg.dashboardTitleScaleFullscreen ?? cfg.dashboardTitleScale)
+    : cfg.dashboardTitleScale;
+  const dashScale = Math.max(100, Math.min(200, Number(rawDashScale) || 100));
   dashTitleEl.style.fontSize = `${(1.15 * (dashScale / 100)).toFixed(3)}rem`;
   const dashSubEl = document.getElementById("dashboardSubtitle");
   if (dashSubEl) dashSubEl.textContent = (cfg.dashboardSubtitle || "").trim();
@@ -1523,7 +1532,10 @@ function renderMainView() {
 
   const grid = document.getElementById("kioskButtonGrid");
   grid.style.visibility = settingsLoadedFromServerOrCache ? "visible" : "hidden";
-  grid.style.gridTemplateColumns = `repeat(${Math.max(1, Math.min(6, Number(cfg.gridCols) || 2))}, minmax(0, 1fr))`;
+  const rawGridCols = state.isKioskFullscreen
+    ? (cfg.gridColsFullscreen ?? cfg.gridCols)
+    : cfg.gridCols;
+  grid.style.gridTemplateColumns = `repeat(${Math.max(1, Math.min(6, Number(rawGridCols) || 2))}, minmax(0, 1fr))`;
 
   const activeButtons = (cfg.buttons || []).slice(0, Number(cfg.buttonCount) || 4);
   grid.innerHTML = activeButtons
@@ -1802,6 +1814,8 @@ function renderAdminView() {
   document.getElementById("cfgDashboardTitle").value = cfg.dashboardTitle;
   const cfgDashScaleEl = document.getElementById("cfgDashboardTitleScale");
   if (cfgDashScaleEl) cfgDashScaleEl.value = String(cfg.dashboardTitleScale || 100);
+  const cfgDashScaleFsEl = document.getElementById("cfgDashboardTitleScaleFullscreen");
+  if (cfgDashScaleFsEl) cfgDashScaleFsEl.value = String(cfg.dashboardTitleScaleFullscreen ?? cfg.dashboardTitleScale ?? 100);
   const cfgDashSubEl = document.getElementById("cfgDashboardSubtitle");
   if (cfgDashSubEl) cfgDashSubEl.value = cfg.dashboardSubtitle ?? "";
   const cfgAssignEl = document.getElementById("cfgAssignButtonEnabled");
@@ -1813,6 +1827,8 @@ function renderAdminView() {
   document.getElementById("cfgPromptTitle").value = cfg.promptTitle;
   const cfgPromptScaleEl = document.getElementById("cfgPromptTitleScale");
   if (cfgPromptScaleEl) cfgPromptScaleEl.value = String(cfg.promptTitleScale || 100);
+  const cfgPromptScaleFsEl = document.getElementById("cfgPromptTitleScaleFullscreen");
+  if (cfgPromptScaleFsEl) cfgPromptScaleFsEl.value = String(cfg.promptTitleScaleFullscreen ?? cfg.promptTitleScale ?? 100);
   document.getElementById("cfgPromptSubtitle").value = cfg.promptSubtitle || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.";
   document.getElementById("cfgPhoneHintText").value = cfg.phoneHintText || DEFAULT_SETTINGS.phoneHintText;
   document.getElementById("cfgQuantityOptions").value = (cfg.quantityOptions || DEFAULT_SETTINGS.quantityOptions).join(", ");
@@ -1820,6 +1836,8 @@ function renderAdminView() {
   document.getElementById("cfgActiveLabel").value = cfg.activeLabel;
   document.getElementById("cfgButtonCount").value = cfg.buttonCount;
   document.getElementById("cfgGridCols").value = String(cfg.gridCols);
+  const cfgGridColsFsEl = document.getElementById("cfgGridColsFullscreen");
+  if (cfgGridColsFsEl) cfgGridColsFsEl.value = String(cfg.gridColsFullscreen ?? cfg.gridCols ?? 2);
   document.getElementById("cfgButtonSize").value = cfg.buttonSize;
   document.getElementById("cfgButtonShape").value = cfg.buttonShape;
   document.getElementById("cfgDefaultBg").value = cfg.defaultBg;
@@ -2082,6 +2100,7 @@ function bindEvents() {
 
     shell.classList.toggle("kiosk-fullscreen", enable);
     btn.classList.toggle("active", enable);
+    renderMainView();
     enterIcon.classList.toggle("hidden", enable);
     exitIcon.classList.toggle("hidden", !enable);
     btn.title = enable ? "전체화면 해제 (비밀번호 필요)" : "전체화면 전환";
@@ -2907,12 +2926,14 @@ function bindEvents() {
     const newSettings = {
       dashboardTitle: document.getElementById("cfgDashboardTitle").value.trim() || "실시간 현황판",
       dashboardTitleScale: Number(document.getElementById("cfgDashboardTitleScale")?.value) || 100,
+      dashboardTitleScaleFullscreen: Number(document.getElementById("cfgDashboardTitleScaleFullscreen")?.value) || 100,
       dashboardSubtitle: (document.getElementById("cfgDashboardSubtitle")?.value || "").trim(),
       assignButtonEnabled: document.getElementById("cfgAssignButtonEnabled")?.value === "on",
       autoCompleteOnNext: document.getElementById("cfgAutoCompleteOnNext")?.value !== "off",
       workingListEnabled: document.getElementById("cfgWorkingListEnabled")?.value !== "off",
       promptTitle: document.getElementById("cfgPromptTitle").value.trim() || "수령하실 자재 구분을 선택하세요",
       promptTitleScale: Number(document.getElementById("cfgPromptTitleScale")?.value) || 100,
+      promptTitleScaleFullscreen: Number(document.getElementById("cfgPromptTitleScaleFullscreen")?.value) || 100,
       promptSubtitle: document.getElementById("cfgPromptSubtitle").value.trim() || "버튼을 누르면 대기 번호표가 즉시 발급됩니다.",
       phoneHintText: document.getElementById("cfgPhoneHintText").value.trim() || DEFAULT_SETTINGS.phoneHintText,
       quantityOptions: document.getElementById("cfgQuantityOptions").value
@@ -2923,6 +2944,7 @@ function bindEvents() {
       activeLabel: document.getElementById("cfgActiveLabel").value.trim() || "접수중",
       buttonCount: count,
       gridCols: Number(document.getElementById("cfgGridCols").value) || 2,
+      gridColsFullscreen: Number(document.getElementById("cfgGridColsFullscreen")?.value) || Number(document.getElementById("cfgGridCols").value) || 2,
       buttonSize: document.getElementById("cfgButtonSize").value,
       buttonShape: document.getElementById("cfgButtonShape").value,
       tenkeySize: document.getElementById("cfgTenkeySize").value || "md",
