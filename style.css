@@ -1505,3 +1505,156 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+/* ============================================================================
+ * 코치마크 (스포트라이트 오버레이 + 화살표 말풍선)
+ * ============================================================================ */
+.coach-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  pointer-events: auto;
+  background: transparent;
+}
+
+.coach-layer.hidden {
+  display: none !important;
+}
+
+.coach-spotlight {
+  position: fixed;
+  border-radius: 12px;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.72), 0 0 0 3px rgba(59, 130, 246, 0.95);
+  pointer-events: none;
+  transition: top 0.22s ease, left 0.22s ease, width 0.22s ease, height 0.22s ease;
+}
+
+.coach-tooltip {
+  position: fixed;
+  width: min(330px, calc(100vw - 24px));
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.35);
+  z-index: 9510;
+  transition: top 0.22s ease, left 0.22s ease;
+}
+
+.coach-arrow {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #ffffff;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.coach-tooltip[data-placement="bottom"] .coach-arrow {
+  top: -6px;
+}
+
+.coach-tooltip[data-placement="top"] .coach-arrow {
+  bottom: -6px;
+}
+
+.coach-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.coach-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 0.75rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.coach-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.coach-body {
+  margin: 0 0 12px;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: #334155;
+  word-break: keep-all;
+}
+
+.coach-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.coach-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.coach-btn-skip {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.coach-btn-prev {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.coach-btn-prev.hidden {
+  display: none;
+}
+
+.coach-btn-next {
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 800;
+  padding: 6px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.coach-demo-card {
+  border: 1.5px dashed #3b82f6 !important;
+  background: #eff6ff !important;
+}
+
+.coach-demo-pill {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 800;
+  background: #2563eb;
+  color: #fff;
+  padding: 1px 6px;
+  border-radius: 999px;
+  margin-right: 4px;
+  vertical-align: middle;
+}

@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v43";
+const APP_VERSION = "v44";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -3235,6 +3235,8 @@ async function bootstrap() {
   startTimestampWatcher();
   startFullscreenAutoScroll();
   startKioskKeepAlive();
+  document.getElementById("replayCoachMarkBtn")?.addEventListener("click", () => startCoachMark(true));
+  setTimeout(() => startCoachMark(false), 600);
 }
 
 
@@ -3356,6 +3358,336 @@ function startFullscreenAutoScroll() {
   }
 
   requestAnimationFrame(tick);
+}
+
+
+/* ============================================================================
+ * 9단계 코치마크(Coach Mark) 가이드 (외부 라이브러리 없음 · 기기별 1회 자동 노출)
+ * ============================================================================ */
+const COACH_MARK_STORAGE_KEY = "kiosk_coachmark_seen_v1";
+const coachState = {
+  active: false,
+  stepIdx: 0,
+  resizeBound: false
+};
+
+const COACH_STEPS = [
+  {
+    view: "main",
+    title: "담당자 등록",
+    body: "처음 오셨다면 하단 '개인설정'에서 본인 이름을 먼저 등록해 주세요. 등록해야 번호표 발급과 담당 알림이 연결됩니다.",
+    getRect: () => getElRect('.nav-tab[data-view="personal"]')
+  },
+  {
+    view: "main",
+    title: "자재 버튼 선택",
+    body: "필요한 자재 구분 버튼을 눌러 수령 요청을 시작합니다.",
+    getRect: () => getElRect("#kioskButtonGrid")
+  },
+  {
+    view: "main",
+    title: "실시간 알림 켜기",
+    body: "우측 상단 알림 스위치를 ON으로 켜두면 새 요청·지정·지연 알림을 휴대폰으로 바로 받을 수 있습니다.",
+    getRect: () => getElRect("label.notify-switch")
+  },
+  {
+    view: "main",
+    previewRequestModal: true,
+    title: "수량 · 지게차 체크",
+    body: "출고 요청 수량을 고르고, 지게차가 필요 없으면 체크박스를 해제해 주세요. (가이드용 예시 화면입니다.)",
+    getRect: () => getCombinedRect(["#reqQuantityButtons", ".urgent-toggle-box"])
+  },
+  {
+    view: "main",
+    previewRequestModal: true,
+    title: "전화번호 입력",
+    body: "숫자 키패드로 연락처를 입력하면 담당자가 바로 연락할 수 있어 빠른 출고가 가능합니다.",
+    getRect: () => getCombinedRect(["#reqPhone", "#phoneTenkey"])
+  },
+  {
+    view: "group",
+    ensureDemoGroupCards: true,
+    title: "연락 후 응대 · 지정",
+    body: "응대나 지정 전에 요청자의 전화번호를 눌러 바로 전화할 수 있습니다. 직접 받으려면 '응대', 다른 담당자에게 배정하려면 '지정'을 누릅니다.",
+    getRect: () => getCombinedRect([
+      "#groupWaitingCards .ticket-card:first-child .ticket-meta",
+      "#groupWaitingCards .ticket-card:first-child [data-respond-id]",
+      "#groupWaitingCards .ticket-card:first-child [data-assign-id]"
+    ])
+  },
+  {
+    view: "group",
+    ensureDemoGroupCards: true,
+    title: "다른 그룹으로 이관",
+    body: "내 그룹 담당이 아닌 자재 요청은 '이관' 버튼으로 맞는 그룹에 바로 넘길 수 있습니다.",
+    getRect: () => getElRect("#groupWaitingCards .ticket-card:first-child [data-transfer-id]")
+  },
+  {
+    view: "group",
+    ensureDemoGroupCards: true,
+    title: "출고 완료 처리",
+    body: "자재 전달이 끝나면 접수중 카드의 '완료' 버튼을 눌러 정리해 주세요. (미처리 시 설정 시간 후 자동 완료)",
+    getRect: () => getElRect("#groupActiveCards .ticket-card:first-child [data-complete-id]")
+  },
+  {
+    view: "main",
+    title: "가이드 다시 보기",
+    body: "사용법이 헷갈릴 때는 우측 상단 '?' 버튼을 누른 뒤 '사용 가이드 다시 보기'로 언제든 다시 확인할 수 있습니다.",
+    getRect: () => getElRect("#pushGuideBtn")
+  }
+];
+
+function getElRect(selector) {
+  const el = document.querySelector(selector);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return null;
+  return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+}
+
+function getCombinedRect(selectors) {
+  const rects = selectors.map(getElRect).filter(Boolean);
+  if (!rects.length) return null;
+  const top = Math.min(...rects.map((r) => r.top));
+  const left = Math.min(...rects.map((r) => r.left));
+  const right = Math.max(...rects.map((r) => r.right));
+  const bottom = Math.max(...rects.map((r) => r.bottom));
+  return { top, left, right, bottom, width: right - left, height: bottom - top };
+}
+
+function openRequestModalPreview() {
+  const modal = document.getElementById("requestModal");
+  if (!modal) return;
+  modal.dataset.coachPreview = "1";
+  const firstBtn = (state.settings.buttons && state.settings.buttons[0]) || { label: "배관 자재" };
+  const titleEl = document.getElementById("requestModalTitle");
+  if (titleEl) titleEl.textContent = `${firstBtn.label}수령요청`;
+  const opts = (state.settings.quantityOptions && state.settings.quantityOptions.length)
+    ? state.settings.quantityOptions
+    : DEFAULT_SETTINGS.quantityOptions;
+  const qtyGrid = document.getElementById("reqQuantityButtons");
+  if (qtyGrid) {
+    qtyGrid.innerHTML = opts
+      .map((opt, idx) => `<button type="button" class="qty-option-btn ${idx === 0 ? "active" : ""}" data-qty-val="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`)
+      .join("");
+  }
+  const urgentEl = document.getElementById("reqIsUrgent");
+  if (urgentEl) urgentEl.checked = true;
+  const phoneEl = document.getElementById("reqPhone");
+  if (phoneEl) phoneEl.value = "010-1234-5678";
+  modal.classList.remove("hidden");
+}
+
+function closeRequestModalPreview() {
+  const modal = document.getElementById("requestModal");
+  if (!modal || modal.dataset.coachPreview !== "1") return;
+  delete modal.dataset.coachPreview;
+  modal.classList.add("hidden");
+}
+
+function ensureDemoGroupCards() {
+  const waitingBox = document.getElementById("groupWaitingCards");
+  if (waitingBox && !waitingBox.querySelector(".ticket-card")) {
+    const empty = waitingBox.querySelector(".empty-state");
+    if (empty) empty.style.display = "none";
+    const card = document.createElement("div");
+    card.className = "ticket-card coach-demo-card";
+    card.innerHTML = `
+      <div class="ticket-card-top">
+        <span class="ticket-no"><span class="coach-demo-pill">예시</span>🚜 A-001 · 배관 자재</span>
+        <div><span class="badge-timer">01:12</span></div>
+      </div>
+      <div class="ticket-meta">
+        <span>수량: <strong>2개</strong></span>
+        <span>연락처: <a class="phone-link" href="tel:01012345678">010-1234-5678</a></span>
+      </div>
+      <div class="ticket-actions">
+        <button type="button" class="btn-primary" data-respond-id="coach-demo">응대</button>
+        <button type="button" class="btn-secondary" data-assign-id="coach-demo">지정</button>
+        <button type="button" class="btn-secondary" data-transfer-id="coach-demo">이관</button>
+      </div>`;
+    waitingBox.prepend(card);
+  }
+  const activeBox = document.getElementById("groupActiveCards");
+  if (activeBox && !activeBox.querySelector(".ticket-card")) {
+    const empty = activeBox.querySelector(".empty-state");
+    if (empty) empty.style.display = "none";
+    const card = document.createElement("div");
+    card.className = "ticket-card coach-demo-card";
+    card.innerHTML = `
+      <div class="ticket-card-top">
+        <span class="ticket-no"><span class="coach-demo-pill">예시</span>🚜 A-001 · 배관 자재</span>
+        <span class="badge-timer">00:45</span>
+      </div>
+      <div class="ticket-meta ticket-meta-grid">
+        <span>응대자: <strong>홍길동</strong></span>
+        <span></span>
+        <span>수량: <strong>2개</strong></span>
+        <span>연락처: <a class="phone-link" href="tel:01012345678">010-1234-5678</a></span>
+      </div>
+      <div class="ticket-actions">
+        <button type="button" class="btn-success" data-complete-id="coach-demo">완료</button>
+        <button type="button" class="btn-danger" data-cancel-id="coach-demo">취소</button>
+      </div>`;
+    activeBox.prepend(card);
+  }
+}
+
+function clearDemoGroupCards() {
+  document.querySelectorAll(".coach-demo-card").forEach((el) => el.remove());
+  document.querySelectorAll("#groupWaitingCards .empty-state, #groupActiveCards .empty-state").forEach((el) => {
+    el.style.display = "";
+  });
+}
+
+function positionCoachMark(step) {
+  const spotlight = document.getElementById("coachSpotlight");
+  const tooltip = document.getElementById("coachTooltip");
+  const arrow = document.getElementById("coachArrow");
+  if (!spotlight || !tooltip || !arrow) return;
+
+  const rawRect = step.getRect();
+  if (!rawRect) return;
+
+  const pad = 6;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const top = Math.max(4, rawRect.top - pad);
+  const left = Math.max(4, rawRect.left - pad);
+  const right = Math.min(vw - 4, rawRect.right + pad);
+  const bottom = Math.min(vh - 4, rawRect.bottom + pad);
+  const width = Math.max(20, right - left);
+  const height = Math.max(20, bottom - top);
+
+  spotlight.style.top = `${top}px`;
+  spotlight.style.left = `${left}px`;
+  spotlight.style.width = `${width}px`;
+  spotlight.style.height = `${height}px`;
+
+  // Measure tooltip height
+  const tw = tooltip.offsetWidth || Math.min(330, vw - 24);
+  const th = tooltip.offsetHeight || 160;
+  const spaceBelow = vh - bottom;
+  const spaceAbove = top;
+  const placement = (spaceBelow >= th + 20 || spaceBelow >= spaceAbove) ? "bottom" : "top";
+  tooltip.dataset.placement = placement;
+
+  let tTop = placement === "bottom" ? bottom + 14 : top - th - 14;
+  tTop = Math.max(10, Math.min(vh - th - 10, tTop));
+
+  const targetCenterX = left + width / 2;
+  let tLeft = targetCenterX - tw / 2;
+  tLeft = Math.max(12, Math.min(vw - tw - 12, tLeft));
+
+  tooltip.style.top = `${tTop}px`;
+  tooltip.style.left = `${tLeft}px`;
+
+  const arrowLeft = Math.max(16, Math.min(tw - 28, targetCenterX - tLeft - 6));
+  arrow.style.left = `${arrowLeft}px`;
+}
+
+function renderCoachStep() {
+  if (!coachState.active) return;
+  const step = COACH_STEPS[coachState.stepIdx];
+  if (!step) {
+    finishCoachMark(true);
+    return;
+  }
+
+  closeRequestModalPreview();
+  clearDemoGroupCards();
+
+  if (step.view && state.currentView !== step.view) {
+    switchView(step.view);
+  }
+  if (step.previewRequestModal) {
+    openRequestModalPreview();
+  }
+  if (step.ensureDemoGroupCards) {
+    ensureDemoGroupCards();
+  }
+
+  document.getElementById("coachStepBadge").textContent = `${coachState.stepIdx + 1}/${COACH_STEPS.length}`;
+  document.getElementById("coachTitle").textContent = step.title;
+  document.getElementById("coachBody").textContent = step.body;
+
+  const prevBtn = document.getElementById("coachPrevBtn");
+  const nextBtn = document.getElementById("coachNextBtn");
+  if (prevBtn) prevBtn.classList.toggle("hidden", coachState.stepIdx === 0);
+  if (nextBtn) nextBtn.textContent = coachState.stepIdx === COACH_STEPS.length - 1 ? "완료" : "다음";
+
+  // Ensure target is scrolled into view before measuring
+  setTimeout(() => {
+    if (!coachState.active) return;
+    if (step.view === "group" && step.ensureDemoGroupCards) {
+      const target = document.querySelector(
+        coachState.stepIdx === 7
+          ? "#groupActiveCards .ticket-card:first-child"
+          : "#groupWaitingCards .ticket-card:first-child"
+      );
+      if (target && typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "center", behavior: "instant" });
+      }
+    }
+    requestAnimationFrame(() => positionCoachMark(step));
+  }, 60);
+}
+
+function startCoachMark(force = false) {
+  if (state.isKioskFullscreen || state.isDashboardFullscreen) return;
+  if (!force) {
+    try {
+      if (localStorage.getItem(COACH_MARK_STORAGE_KEY) === "1") return;
+    } catch {
+      return;
+    }
+  }
+  closeModal("pushGuideModal");
+  coachState.active = true;
+  coachState.stepIdx = 0;
+  const layer = document.getElementById("coachMarkLayer");
+  if (layer) layer.classList.remove("hidden");
+
+  if (!coachState.resizeBound) {
+    coachState.resizeBound = true;
+    const reposition = () => {
+      if (coachState.active) positionCoachMark(COACH_STEPS[coachState.stepIdx]);
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    document.getElementById("coachSkipBtn")?.addEventListener("click", () => finishCoachMark(true));
+    document.getElementById("coachPrevBtn")?.addEventListener("click", () => {
+      if (coachState.stepIdx > 0) {
+        coachState.stepIdx -= 1;
+        renderCoachStep();
+      }
+    });
+    document.getElementById("coachNextBtn")?.addEventListener("click", () => {
+      if (coachState.stepIdx < COACH_STEPS.length - 1) {
+        coachState.stepIdx += 1;
+        renderCoachStep();
+      } else {
+        finishCoachMark(true);
+      }
+    });
+  }
+
+  renderCoachStep();
+}
+
+function finishCoachMark(markSeen = true) {
+  coachState.active = false;
+  closeRequestModalPreview();
+  clearDemoGroupCards();
+  const layer = document.getElementById("coachMarkLayer");
+  if (layer) layer.classList.add("hidden");
+  if (markSeen) {
+    try {
+      localStorage.setItem(COACH_MARK_STORAGE_KEY, "1");
+    } catch {
+      /* ignore storage errors */
+    }
+  }
 }
 
 if (!window.__kioskAppBootstrapped) {

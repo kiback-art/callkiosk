@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=43" />
+  <link rel="stylesheet" href="./style.css?v=44" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -645,7 +645,8 @@
           <h4>2. iOS (iPhone / iPad Safari)</h4>
           <p>iOS 16.4 이상에서는 반드시 Safari 하단 <strong>공유 버튼(□↑) → 홈 화면에 추가</strong>로 설치한 뒤, 홈 화면 아이콘으로 실행해야 웹 푸시 알림이 동작합니다.</p>
         </div>
-        <div class="modal-actions">
+        <div class="modal-actions" style="flex-wrap:wrap;">
+          <button type="button" id="replayCoachMarkBtn" class="btn-secondary">사용 가이드 다시 보기</button>
           <button type="button" id="requestPermissionBtn" class="btn-primary">알림 권한 요청</button>
           <button type="button" class="btn-secondary" data-close-modal="pushGuideModal">닫기</button>
         </div>
@@ -666,9 +667,30 @@
     </div>
   </div>
 
+
+  <!-- 9단계 코치마크 가이드 오버레이 -->
+  <div id="coachMarkLayer" class="coach-layer hidden" role="dialog" aria-modal="true" aria-label="사용 가이드">
+    <div id="coachSpotlight" class="coach-spotlight"></div>
+    <div id="coachTooltip" class="coach-tooltip">
+      <div id="coachArrow" class="coach-arrow"></div>
+      <div class="coach-tooltip-head">
+        <span id="coachStepBadge" class="coach-step-badge">1/9</span>
+        <h4 id="coachTitle" class="coach-title"></h4>
+      </div>
+      <p id="coachBody" class="coach-body"></p>
+      <div class="coach-actions">
+        <button type="button" id="coachSkipBtn" class="coach-btn-skip">건너뛰기</button>
+        <div class="coach-actions-right">
+          <button type="button" id="coachPrevBtn" class="coach-btn-prev">이전</button>
+          <button type="button" id="coachNextBtn" class="coach-btn-next">다음</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=43"></script>
+  <script type="module" src="./app.js?v=44"></script>
 </body>
 </html>
