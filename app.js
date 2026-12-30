@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v45";
+const APP_VERSION = "v46";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -978,6 +978,7 @@ function startTimestampWatcher() {
   setInterval(async () => {
     const now = Date.now();
     let demoChanged = false;
+    let delayStepChanged = false;
     const activeWaitingIds = new Set();
 
     for (const t of state.tickets) {
@@ -1015,6 +1016,7 @@ function startTimestampWatcher() {
           const prevStep = dashboardDelayStepMap.get(t.id);
           if (currentStep > prevStep) {
             dashboardDelayStepMap.set(t.id, currentStep);
+            delayStepChanged = true;
             if (state.currentView === "main" && !dispatchedSoundThisStep) {
               playAlertTone(true);
             }
@@ -1043,7 +1045,7 @@ function startTimestampWatcher() {
     if (demoChanged) {
       persistDemoState();
       renderAll();
-    } else if (activeExpiredChanged) {
+    } else if (activeExpiredChanged || delayStepChanged) {
       renderMainView();
       renderGroupView();
     } else {
