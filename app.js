@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v44";
+const APP_VERSION = "v45";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -973,14 +973,20 @@ async function updateTicketStatus(ticketId, nextStatus) {
 /* ============================================================================
  * 5분 타임스탬프 기반 감시 루프 (지연 알림 + 접수중 자동 완료)
  * ============================================================================ */
+const dashboardDelayStepMap = new Map();
 function startTimestampWatcher() {
   setInterval(async () => {
     const now = Date.now();
     let demoChanged = false;
+    const activeWaitingIds = new Set();
 
     for (const t of state.tickets) {
       if (t.status === "대기중") {
+        activeWaitingIds.add(t.id);
         const elapsedMin = Math.floor((now - t.createdAt) / 60000);
+        const currentStep = elapsedMin >= 15 ? 15 : elapsedMin >= 10 ? 10 : elapsedMin >= 5 ? 5 : 0;
+        let dispatchedSoundThisStep = false;
+
         for (const step of [5, 10, 15]) {
           const delayKey = `delay-${t.id}-${step}`;
           if (t[`delaySent${step}`]) {
@@ -991,6 +997,7 @@ function startTimestampWatcher() {
             if (!hasAlertedKey(delayKey)) {
               markAlertedKey(delayKey);
               if (state.notifyEnabled && isCurrentWorkerAssignedToGroup(t.groupId)) {
+                if (step === currentStep) dispatchedSoundThisStep = true;
                 dispatchLocalOrPushNotification(
                   getNotificationTitle(Boolean(t.isUrgent)),
                   `${t.isUrgent ? "🚜 [출고] " : ""}[지연 ${step}분 경과] ${t.ticketNumber} · ${t.buttonName} 대기 중입니다.`,
@@ -1000,7 +1007,24 @@ function startTimestampWatcher() {
             }
           }
         }
+
+        // 실시간 현황판(대기중 리스트) 5·10·15분 구간 진입 시 소리만 1회 재생
+        if (!dashboardDelayStepMap.has(t.id)) {
+          dashboardDelayStepMap.set(t.id, currentStep);
+        } else {
+          const prevStep = dashboardDelayStepMap.get(t.id);
+          if (currentStep > prevStep) {
+            dashboardDelayStepMap.set(t.id, currentStep);
+            if (state.currentView === "main" && !dispatchedSoundThisStep) {
+              playAlertTone(true);
+            }
+          }
+        }
       }
+    }
+
+    for (const id of dashboardDelayStepMap.keys()) {
+      if (!activeWaitingIds.has(id)) dashboardDelayStepMap.delete(id);
     }
 
     const resolvedActiveKey = getResolvedTickets(state.tickets, now)
