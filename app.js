@@ -8,7 +8,7 @@ import {
 /* ============================================================================
  * 기본 초기 데이터 (최초 실행 또는 로컬 데모 모드용)
  * ============================================================================ */
-const APP_VERSION = "v46";
+const APP_VERSION = "v47";
 const ADMIN_EMAIL = "ki3so1@naver.com";
 
 const DEFAULT_GROUPS = [
@@ -401,6 +401,29 @@ async function refreshActiveTicketsNow(force = false) {
 }
 
 let seededCheckDone = { settings: false, groups: false, staff: false };
+const connHealth = { fromCache: false, hasError: false, lastServerSyncAt: 0 };
+
+function updateConnectionHeartbeat() {
+  const el = document.getElementById("fsHeartbeat");
+  const textEl = document.getElementById("fsHeartbeatText");
+  if (!el || !textEl) return;
+  if (!state.isKioskFullscreen && !state.isDashboardFullscreen) return;
+
+  if (!navigator.onLine || connHealth.hasError) {
+    el.dataset.state = "offline";
+    textEl.textContent = "연결 끊김";
+  } else if (connHealth.fromCache) {
+    el.dataset.state = "reconnecting";
+    textEl.textContent = "재연결 중";
+  } else {
+    el.dataset.state = "online";
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const ss = String(d.getSeconds()).padStart(2, "0");
+    textEl.textContent = `${hh}:${mm}:${ss}`;
+  }
+}
 
 function subscribeFirebaseRealtime() {
   fb.onSnapshot(fb.doc(fb.db, COLLECTIONS.SETTINGS, "main_config"), (snap) => {
@@ -452,14 +475,20 @@ function subscribeFirebaseRealtime() {
     fb.where("status", "in", ["대기중", "접수중"])
   );
   fb.onSnapshot(q, (snap) => {
+    connHealth.fromCache = Boolean(snap.metadata && snap.metadata.fromCache);
+    connHealth.hasError = false;
+    if (!connHealth.fromCache) connHealth.lastServerSyncAt = Date.now();
     const nextTickets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     handleTicketNotifications(nextTickets);
     state.tickets = nextTickets;
     initialSnapshotDone = true;
     hideLoadingOverlay();
     renderAll();
+    updateConnectionHeartbeat();
   }, (err) => {
     console.warn("티켓 구독 오류:", err);
+    connHealth.hasError = true;
+    updateConnectionHeartbeat();
     hideLoadingOverlay();
   });
 }
@@ -1141,6 +1170,7 @@ function refreshLiveTimersOnly() {
     const ts = Number(el.dataset.timerTs);
     if (ts) el.textContent = formatElapsed(now - ts);
   });
+  updateConnectionHeartbeat();
 }
 
 /* ============================================================================
@@ -2127,6 +2157,7 @@ function bindEvents() {
     shell.classList.toggle("kiosk-fullscreen", enable);
     btn.classList.toggle("active", enable);
     renderMainView();
+    updateConnectionHeartbeat();
     enterIcon.classList.toggle("hidden", enable);
     exitIcon.classList.toggle("hidden", !enable);
     btn.title = enable ? "전체화면 해제 (비밀번호 필요)" : "전체화면 전환";
@@ -2153,6 +2184,7 @@ function bindEvents() {
       setKioskFullscreen(false);
     }
     shell.classList.toggle("dashboard-fullscreen", enable);
+    updateConnectionHeartbeat();
     if (btn) {
       btn.classList.toggle("active", enable);
       btn.title = enable ? "현황판 전체화면 해제 (비밀번호 필요)" : "현황판만 전체화면 전환";
@@ -3261,6 +3293,8 @@ async function bootstrap() {
   startTimestampWatcher();
   startFullscreenAutoScroll();
   startKioskKeepAlive();
+  window.addEventListener("online", updateConnectionHeartbeat);
+  window.addEventListener("offline", updateConnectionHeartbeat);
   document.getElementById("replayCoachMarkBtn")?.addEventListener("click", () => startCoachMark(true));
   setTimeout(() => startCoachMark(false), 600);
 }

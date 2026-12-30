@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="자재대기표" />
   <title>자재수령대기 번호표 키오스크</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=46" />
+  <link rel="stylesheet" href="./style.css?v=47" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -88,6 +88,10 @@
             <div class="panel-header">
               <h2 id="dashboardTitle">실시간 현황판</h2>
               <div class="dashboard-header-right">
+                <span id="fsHeartbeat" class="fs-heartbeat" data-state="online" aria-live="polite">
+                  <span class="fs-hb-dot"></span>
+                  <span id="fsHeartbeatText" class="fs-hb-text">--:--:--</span>
+                </span>
                 <div class="dashboard-counts">
                   <span class="count-chip waiting">
                     <span id="labelWaitingCount">대기중</span>
@@ -691,6 +695,6 @@
   <!-- 토스트 컨테이너 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=46"></script>
+  <script type="module" src="./app.js?v=47"></script>
 </body>
 </html>

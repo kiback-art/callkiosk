@@ -1658,3 +1658,60 @@ input[readonly] { background: #f1f5f9; color: #475569; cursor: not-allowed; }
   margin-right: 4px;
   vertical-align: middle;
 }
+
+/* ============================================================================
+ * 전체화면 전용 실시간 연결 상태 + 저자극 시계 (평상시 숨김)
+ * ============================================================================ */
+.fs-heartbeat {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.app-shell.kiosk-fullscreen .fs-heartbeat,
+.app-shell.dashboard-fullscreen .fs-heartbeat {
+  display: inline-flex;
+}
+
+.fs-hb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #22c55e;
+  flex-shrink: 0;
+  animation: fs-hb-pulse 2.5s ease-in-out infinite;
+}
+
+@keyframes fs-hb-pulse {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.35; }
+}
+
+.fs-heartbeat[data-state="reconnecting"] {
+  color: #b45309;
+}
+
+.fs-heartbeat[data-state="reconnecting"] .fs-hb-dot {
+  background: #f59e0b;
+  animation: fs-hb-pulse 1.2s ease-in-out infinite;
+}
+
+.fs-heartbeat[data-state="offline"] {
+  color: #dc2626;
+  background: #fef2f2;
+  font-weight: 700;
+  padding: 2px 8px;
+}
+
+.fs-heartbeat[data-state="offline"] .fs-hb-dot {
+  background: #ef4444;
+  animation: none;
+}
